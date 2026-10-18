@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import secrets
 import logging
 import statistics
@@ -97,7 +98,7 @@ class App:
         url = str(self.options.get("lyrics_aligner_url") or "").strip()
         self.lyricsync = LyricSync(self.session, Lyrics(self.session, VERSION),
                                    AlignerClient(self.session, url, str(self.options.get("lyrics_aligner_token") or "")) if url else None,
-                                   lambda: (self.status, self.status_at))
+                                   lambda: (self.status, self.status_at), no_lyrics_file="/data/lyrics_none.json")
         self.lyricsync.start()
         self.tasks = [
             asyncio.create_task(self.receiver.events(self.on_event, self.stop)),
@@ -368,7 +369,7 @@ class App:
             "network": self.network_report(),
             "integration": self.integration,
             "announcement": self.announcer.state() if self.announcer else {"active": False, "current": None},
-            "lyrics_analysis": self.lyricsync.health() if getattr(self, "lyricsync", None) else {"configured": False},
+            "lyrics_analysis": self.lyricsync.state() if getattr(self, "lyricsync", None) else {"configured": False},
         }
 
     @staticmethod
@@ -786,6 +787,50 @@ def build_app() -> web.Application:
     async def api_lyrics_coverage(request):
         data = await body(request)
         return ok(await flex.lyricsync.coverage([str(u) for u in data.get("uris") or []][:2000]))
+
+    @r.get("/api/lyrics/health")
+    async def api_lyrics_health(_request):
+        return ok(await flex.lyricsync.health())
+
+    @r.get("/api/lyrics/track/{tid}")
+    async def api_lyrics_track(request):
+        tid = request.match_info["tid"]
+        if not re.match(r"^[A-Za-z0-9]{8,40}$", tid):
+            raise ValueError("Titel-ID ungültig")
+        return ok(await flex.lyricsync.track_detail(tid) or {})
+
+    @r.post("/api/lyrics/play_pending")
+    async def api_lyrics_play_pending(request):
+        """Nur die Titel einer Playlist/eines Albums abspielen, die noch keinen exakten Liedtext haben."""
+        data = await body(request)
+        m = re.match(r"^spotify:(playlist|album):([A-Za-z0-9]{8,40})$", str(data.get("context_uri") or ""))
+        if not m:
+            raise ValueError("Playlist oder Album erwartet (spotify:playlist:… / spotify:album:…)")
+        kind, cid = m.groups()
+        uris, offset = [], 0
+        for _ in range(40):                                   # höchstens 2000 Titel
+            page = await (flex.api.playlist_items(cid, offset) if kind == "playlist"
+                          else flex.api.album_tracks(cid, offset))
+            uris += [it["uri"] for it in page.get("items") or []
+                     if it.get("type") == "track" and it.get("playable") and str(it.get("uri", "")).startswith("spotify:track:")]
+            offset = page.get("next_offset")
+            if not offset:
+                break
+        res = await flex.lyricsync.pending(uris)
+        if not res["available"]:
+            raise SpotifyError("Die Liedtext-Analyse ist gerade nicht erreichbar.", 503)
+        todo = res["pending"]
+        if data.get("dry_run") or not todo:
+            return ok({"count": 0 if not data.get("dry_run") else len(todo), "pending": len(todo),
+                       "total": len(uris), "exact": res.get("exact", 0), "started": False})
+        device = (flex.status or {}).get("device_id")
+        if not device:
+            raise SpotifyError("Der Empfänger ist gerade nicht verbunden.", 409)
+        await flex.api.play(device, uris=todo[:100])          # Spotify nimmt max. 100 Titel auf einmal
+        if flex.sync_wake:
+            flex.sync_wake.set()
+        return ok({"count": min(100, len(todo)), "pending": len(todo), "total": len(uris),
+                   "exact": res.get("exact", 0), "started": True})
 
     @r.post("/api/announce")
     async def api_announce(request):

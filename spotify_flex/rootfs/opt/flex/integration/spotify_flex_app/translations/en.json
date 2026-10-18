@@ -191,6 +191,20 @@
           "description": "List of spotify:track:… URIs."
         }
       }
+    },
+    "lyrics_play_pending": {
+      "name": "Play tracks without exact lyrics",
+      "description": "Plays only the tracks of a playlist or album whose lyrics have not been analysed exactly yet (max. 100 at once).",
+      "fields": {
+        "context_uri": {
+          "name": "Playlist or album",
+          "description": "spotify:playlist:… or spotify:album:…"
+        },
+        "dry_run": {
+          "name": "Count only",
+          "description": "Do not play, only return the count."
+        }
+      }
     }
   }
 }

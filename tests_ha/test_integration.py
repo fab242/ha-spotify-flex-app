@@ -81,6 +81,8 @@ class FakeApp:
                     "text": "", "analysis": "done", "aligned": 1, "total": 1, "exact": True}
         if path == "/api/lyrics/coverage":
             return {"available": True, "exact": 1, "total": len(body["uris"])}
+        if path == "/api/lyrics/play_pending":
+            return {"count": 3, "pending": 3, "total": 10, "started": not body.get("dry_run")}
         if path == "/api/browse" and params["node"] == "show:S1":
             return {"node": "show:S1", "title": "Lage der Nation", "context_uri": "spotify:show:S1", "total": 2, "items": [
                 {"id": "E1", "uri": "spotify:episode:E1", "type": "episode", "name": "Folge 1", "subtitle": "12. Okt. 2026 · 80 Min. · noch 67 Min.",
@@ -385,3 +387,11 @@ async def test_lyrics_services(hass: HomeAssistant, fake: FakeApp) -> None:
     r = await hass.services.async_call(DOMAIN, "lyrics_coverage", {"uris": ["spotify:track:T1", "spotify:track:T2"]},
                                        blocking=True, return_response=True)
     assert r == {"available": True, "exact": 1, "total": 2}
+
+
+async def test_lyrics_play_pending_service(hass: HomeAssistant, fake: FakeApp) -> None:
+    await _setup_via_discovery(hass)
+    r = await hass.services.async_call(DOMAIN, "lyrics_play_pending", {"context_uri": "spotify:playlist:P1abcdefgh"},
+                                       blocking=True, return_response=True)
+    assert r == {"count": 3, "pending": 3, "total": 10, "started": True}
+    assert ("POST", "/api/lyrics/play_pending", {"context_uri": "spotify:playlist:P1abcdefgh", "dry_run": False}, None) in fake.calls

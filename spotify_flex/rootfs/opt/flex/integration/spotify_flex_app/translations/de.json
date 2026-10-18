@@ -191,6 +191,20 @@
           "description": "Liste von spotify:track:… URIs."
         }
       }
+    },
+    "lyrics_play_pending": {
+      "name": "Noch nicht exakte Titel abspielen",
+      "description": "Spielt aus einer Playlist oder einem Album nur die Titel, deren Liedtext noch nicht exakt analysiert ist (max. 100 auf einmal).",
+      "fields": {
+        "context_uri": {
+          "name": "Playlist oder Album",
+          "description": "spotify:playlist:… oder spotify:album:…"
+        },
+        "dry_run": {
+          "name": "Nur zählen",
+          "description": "Nichts abspielen, nur die Anzahl liefern."
+        }
+      }
     }
   }
 }

@@ -40,6 +40,17 @@ lyrics_coverage:
       example: ["spotify:track:4uLU6hMCjMI75M1A2tKUQC"]
       selector:
         object:
+lyrics_play_pending:
+  fields:
+    context_uri:
+      required: true
+      example: "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"
+      selector:
+        text:
+    dry_run:
+      default: false
+      selector:
+        boolean:
 browse:
   fields:
     node:

@@ -105,6 +105,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
         """Wie viele der Titel schon exakt analysiert sind (z. B. für eine Playlist)."""
         return await _call(hass, "POST", "/api/lyrics/coverage", {"uris": call.data["uris"]}) or {}
 
+    async def lyrics_play_pending(call: ServiceCall) -> ServiceResponse:
+        """Nur die Titel einer Playlist/eines Albums abspielen, die noch keinen exakten Liedtext haben."""
+        body = {"context_uri": call.data["context_uri"], "dry_run": call.data.get("dry_run", False)}
+        return await _call(hass, "POST", "/api/lyrics/play_pending", body) or {}
+
     async def queue(call: ServiceCall) -> ServiceResponse:
         data = await _call(hass, "GET", "/api/queue") or {}
         cur = data.get("currently_playing")
@@ -208,6 +213,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, "lyrics_coverage", lyrics_coverage, vol.Schema({
         vol.Required("uris"): vol.All([vol.Match(r"^spotify:[a-z]+:[A-Za-z0-9]+$")], vol.Length(max=2000)),
     }), supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, "lyrics_play_pending", lyrics_play_pending, vol.Schema({
+        vol.Required("context_uri"): vol.All(cv.string, vol.Match(r"^spotify:(playlist|album):[A-Za-z0-9]+$")),
+        vol.Optional("dry_run", default=False): cv.boolean,
+    }), supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "browse", browse, vol.Schema({
         vol.Optional("node", default="root"): vol.All(cv.string, vol.Length(max=300)),
         vol.Optional("offset", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=100000)),

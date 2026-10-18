@@ -200,3 +200,7 @@
 
 ## 1.11.1
 - Liedtext-Analyse nicht erreichbar: Playlists zeigen dann keine Abdeckung statt „0 von N Titeln“.
+
+## 1.12.0
+- Neuer Dienst `spotify_flex_app.lyrics_play_pending`: spielt aus einer Playlist oder einem Album nur die Titel, deren Liedtext noch nicht exakt analysiert ist (max. 100 auf einmal). Titel ohne synchronen Liedtext werden dauerhaft gemerkt und nicht mitgezählt.
+- Statusabfrage der Liedtext-Analyse (`/api/lyrics/health`) zur Fehlersuche.

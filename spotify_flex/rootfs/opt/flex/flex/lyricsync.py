@@ -27,6 +27,7 @@ import aiohttp
 _LOGGER = logging.getLogger("flex.lyrics")
 
 TAP_PATH = "/run/flex/tap.raw"
+NO_LYRICS_FILE = "/data/lyrics_none.json"   # Titel ohne synchronen Liedtext (für „noch nicht exakt“)
 RATE = 44100
 FRAME_BYTES = 4
 HEADER = struct.Struct("<4sIQI")   # "FXT2", Frames, Frame-Zähler, Bytes in der Pipe zu OwnTone
@@ -162,13 +163,21 @@ class LyricSync:
     """Verbindet Abzweig, Empfänger-Status und Analyse-Container."""
 
     def __init__(self, session: aiohttp.ClientSession, lyrics: Lyrics, aligner: AlignerClient | None,
-                 status: Callable[[], tuple[dict | None, float]], tap_path: str = TAP_PATH) -> None:
+                 status: Callable[[], tuple[dict | None, float]], tap_path: str = TAP_PATH,
+                 no_lyrics_file: str | None = None) -> None:
         self.lyrics = lyrics
         self.aligner = aligner
         self.status = status
         self.tap_path = tap_path
         self.feed: TrackFeed | None = None
         self.skip: set[str] = set()                    # Titel ohne Liedtext / schon fertig
+        self.no_lyrics_file = no_lyrics_file
+        self.no_lyrics: set[str] = set()               # dauerhaft: hier gibt es nichts zu analysieren
+        if no_lyrics_file:
+            try:
+                self.no_lyrics = set(json.loads(open(no_lyrics_file, encoding="utf-8").read()))
+            except (OSError, ValueError, TypeError):
+                pass
         self._task: asyncio.Task | None = None
         self._sender: asyncio.Task | None = None
         self.outbox: asyncio.Queue = asyncio.Queue(maxsize=12)
@@ -317,6 +326,7 @@ class LyricSync:
                                           track.get("album_name"), track.get("duration"))
             if not res["lines"]:
                 self.skip.add(feed.track_id)
+                self._remember_no_lyrics(feed.track_id)
                 feed.state = "off"
                 return
             started = await self.aligner.call("POST", f"/tracks/{feed.track_id}/start", json_body={
@@ -336,6 +346,44 @@ class LyricSync:
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Liedtext-Analyse konnte nicht starten")
             feed.state = "off"
+
+    def _remember_no_lyrics(self, track_id: str) -> None:
+        if track_id in self.no_lyrics:
+            return
+        self.no_lyrics.add(track_id)
+        if self.no_lyrics_file:
+            try:
+                with open(self.no_lyrics_file, "w", encoding="utf-8") as fh:
+                    json.dump(sorted(self.no_lyrics)[-20000:], fh)
+            except OSError:
+                pass
+
+    async def pending(self, uris: list[str]) -> dict:
+        """Titel einer Liste, die noch keine genauen Wortzeiten haben (Reihenfolge bleibt).
+        Titel ohne synchronen Liedtext zählen nicht – dort gibt es nichts zu analysieren."""
+        cov = await self.coverage(uris)
+        if not cov.get("available"):
+            return {"available": False, "pending": [], "total": cov.get("total", 0)}
+        done = {u for u, v in (cov.get("tracks") or {}).items() if v.get("complete")}
+        todo, seen = [], set()
+        for u in uris:
+            m = SPOTIFY_TRACK.match(u or "")
+            if not m or u in seen or u in done or m.group(1) in self.no_lyrics:
+                continue
+            seen.add(u)
+            todo.append(u)
+        return {"available": True, "pending": todo, "total": cov.get("total", 0), "exact": cov.get("exact", 0)}
+
+    async def health(self) -> dict:
+        """Status des Containers (Warteschlange, Rechenzeiten) – zur Fehlersuche."""
+        if not (self.aligner and self.aligner.url):
+            return {"configured": False}
+        res = await self.aligner.call("GET", "/health", timeout=10)
+        return {"configured": True, "reachable": res is not None, "error": self.aligner.last_error,
+                "aligner": res, "no_lyrics": len(self.no_lyrics)}
+
+    async def track_detail(self, track_id: str) -> dict | None:
+        return await self.aligner.call("GET", f"/tracks/{track_id}", timeout=10) if self.aligner else None
 
     # ------------------------------------------------------------- für die Kachel
     async def for_track(self, uri: str, title: str, artist: str, album: str | None, duration_ms: int | None) -> dict:
@@ -373,7 +421,7 @@ class LyricSync:
         return {"available": True, "exact": exact, "total": len(ids),
                 "tracks": {ids[k]: v for k, v in tracks.items()}}
 
-    def health(self) -> dict:
+    def state(self) -> dict:
         return {"configured": bool(self.aligner and self.aligner.url),
                 "reachable": bool(self.aligner and self.aligner.available),
                 "error": self.aligner.last_error if self.aligner else None,

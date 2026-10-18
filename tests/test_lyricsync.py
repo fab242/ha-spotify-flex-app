@@ -217,3 +217,21 @@ def test_coverage_unavailable_when_container_down():
         r = await sync.coverage(["spotify:track:4uLU6hMCjMI75M1A2tKUQC"])
         assert r["available"] is False
     asyncio.run(run())
+
+
+def test_pending_skips_exact_and_tracks_without_lyrics(tmp_path):
+    class Cov(FakeAligner):
+        async def call(self, method, path, *, json_body=None, data=None, params=None, timeout=20):
+            if path == "/lookup":
+                return {"tracks": {"AAAAAAAAAA": {"complete": True}, "BBBBBBBBBB": {"complete": False}}}
+            return await FakeAligner.call(self, method, path, json_body=json_body, data=data, params=params, timeout=timeout)
+    async def run():
+        f = tmp_path / "none.json"
+        sync = L.LyricSync(None, FakeLyrics(LINES), Cov(), Clock(), no_lyrics_file=str(f))
+        sync._remember_no_lyrics("CCCCCCCCCC")                       # Instrumental: nie analysierbar
+        uris = [f"spotify:track:{x * 10}" for x in "ABCD"] + ["spotify:track:DDDDDDDDDD", "spotify:episode:EEEEEEEEEE"]
+        r = await sync.pending(uris)
+        assert r["available"] and r["pending"] == ["spotify:track:BBBBBBBBBB", "spotify:track:DDDDDDDDDD"]
+        again = L.LyricSync(None, FakeLyrics(LINES), Cov(), Clock(), no_lyrics_file=str(f))
+        assert "CCCCCCCCCC" in again.no_lyrics                       # bleibt über Neustarts erhalten
+    asyncio.run(run())

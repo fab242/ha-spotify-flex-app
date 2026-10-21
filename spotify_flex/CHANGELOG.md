@@ -208,3 +208,6 @@
 ## 1.13.0
 - Liedtext-Analyse nur noch für Titel aus den eigenen Playlists (neue Option *Liedtext-Analyse nur für Playlist-Titel*, Standard an). Die Titelliste wird alle 30 Minuten über die `snapshot_id` abgeglichen (unveränderte Playlists werden nicht neu gelesen) und in `/data/lyrics_playlists.json` gespeichert. Ein gerade hinzugefügter Titel ist beim nächsten Abspielen dabei.
 - „Noch nicht exakte abspielen“ zählt nur Titel, die auch analysiert werden.
+
+## 1.13.1
+- Liedtext-Analyse: Lieblingssongs zählen wie eine Playlist (Abgleich über Anzahl und zuletzt hinzugefügten Titel).

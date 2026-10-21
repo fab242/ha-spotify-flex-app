@@ -82,6 +82,9 @@ def uri_to_id(uri: str) -> str:
     return valid_uri(uri).split(":")[2]
 
 
+LIKED_SONGS = "liked"   # Pseudo-Playlist der Lieblingssongs (für die Liedtext-Analyse)
+
+
 class SpotifyClient:
     """Thin JSON client with shared rate-limit state and a small GET cache."""
 
@@ -384,8 +387,9 @@ class SpotifyClient:
             data = await self.request("GET", f"/playlists/{pid}/tracks", params=query, cache_ttl=120)
         return normalize_page(data, offset)
 
-    async def playlist_snapshots(self, max_pages: int = 40) -> list[tuple[str, str]]:
-        """Alle Playlists des Kontos als (id, snapshot_id) – für die Liedtext-Analyse."""
+    async def playlist_snapshots(self, max_pages: int = 40, include_liked: bool = True) -> list[tuple[str, str]]:
+        """Alle Playlists des Kontos als (id, snapshot_id) – für die Liedtext-Analyse.
+        Mit ``include_liked`` zählen die Lieblingssongs als eigene Liste (id ``LIKED_SONGS``)."""
         out: list[tuple[str, str]] = []
         offset = 0
         for _ in range(max_pages):
@@ -397,6 +401,12 @@ class SpotifyClient:
             if not (isinstance(data, dict) and data.get("next")) or not items:
                 break
             offset += len(items)
+        if include_liked:
+            # Lieblingssongs haben keine snapshot_id: Anzahl + zuletzt hinzugefügt zeigt jede Änderung an
+            data = await self.request("GET", "/me/tracks", params={"limit": 1, "offset": 0})
+            first = (data.get("items") or [{}])[0] if isinstance(data, dict) else {}
+            out.append((LIKED_SONGS, f"{data.get('total') if isinstance(data, dict) else ''}:"
+                                     f"{first.get('added_at', '') if isinstance(first, dict) else ''}"))
         return out
 
     async def playlist_track_ids(self, playlist_id: str, max_pages: int = 200) -> list[str]:
@@ -404,7 +414,8 @@ class SpotifyClient:
         ids: list[str] = []
         offset: int | None = 0
         for _ in range(max_pages):
-            page = await self.playlist_items(playlist_id, offset or 0)
+            page = await (self.liked_tracks(offset or 0) if playlist_id == LIKED_SONGS
+                          else self.playlist_items(playlist_id, offset or 0))
             ids += [str(it["uri"]).rsplit(":", 1)[1] for it in page.get("items") or []
                     if it.get("type") == "track" and str(it.get("uri", "")).startswith("spotify:track:")]
             offset = page.get("next_offset")

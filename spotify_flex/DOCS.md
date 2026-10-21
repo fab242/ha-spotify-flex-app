@@ -49,7 +49,7 @@ Mit dem Container **flex-lyrics-aligner** im Heimnetz (z. B. auf Unraid, Anleitu
 
 * Unter *Konfiguration* → *Liedtext-Analyse (Adresse)* die Adresse eintragen, z. B. `http://192.168.0.83:8770`.
 * Jeder Titel wird beim ersten Abspielen analysiert, während er läuft; ab dem zweiten Mal ist er exakt. In Playlists zeigt die Kachel, wie viele Titel schon exakt sind.
-* Analysiert werden nur Titel, die in deinen eigenen Playlists stehen (Option *Liedtext-Analyse nur für Playlist-Titel*, Standard an). Neu hinzugefügte Titel sind beim nächsten Abspielen dabei. Lieblingssongs ohne Playlist und fremde Playlists, deren Titel Spotify nicht herausgibt, zählen nicht. Option aus = jeder gespielte Titel.
+* Analysiert werden nur Titel, die in deinen eigenen Playlists oder in den Lieblingssongs stehen (Option *Liedtext-Analyse nur für Playlist-Titel*, Standard an). Neu hinzugefügte Titel sind beim nächsten Abspielen dabei. Fremde Playlists, deren Titel Spotify nicht herausgibt, zählen nicht. Option aus = jeder gespielte Titel.
 * Vorab (ohne Abspielen) geht es nicht: Spotify gibt das Audio nur während der Wiedergabe heraus, und Mitschneiden verbieten die Spotify-Regeln.
 * Gespeichert werden nur Wortzeiten, kein Audio. Zeilen, bei denen Text und Gesang nicht sicher zusammenpassen, behalten die lrclib-Zeiten.
 

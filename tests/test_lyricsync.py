@@ -293,3 +293,31 @@ def test_only_tracks_from_own_playlists_are_analysed(tmp_path):
         r = await sync.pending(["spotify:track:CCCCCCCCCCCCCCCCCCCCCC", "spotify:track:BBBBBBBBBBBBBBBBBBBBBB"])
         assert r["pending"] == ["spotify:track:BBBBBBBBBBBBBBBBBBBBBB"]
     asyncio.run(run())
+
+
+def test_liked_songs_count_as_a_list():
+    from flex import api as A
+
+    class Api(A.SpotifyClient):
+        def __init__(self):
+            self.total = 2
+
+        async def request(self, method, path, *, params=None, body=None, cache_ttl=0):
+            if path == "/me/playlists":
+                return {"items": [{"id": "PL1", "snapshot_id": "s1"}], "next": None}
+            if path == "/me/tracks":
+                items = [{"added_at": "2026-10-21T08:00:00Z",
+                          "track": {"type": "track", "id": f"T{i}AAAAAAAA", "uri": f"spotify:track:T{i}AAAAAAAA",
+                                    "name": "x"}} for i in range(self.total)]
+                return {"items": items[params["offset"]:params["offset"] + params["limit"]], "total": self.total,
+                        "next": None}
+            raise AssertionError(path)
+
+    async def run():
+        api = Api()
+        lists = await api.playlist_snapshots()
+        assert lists[0] == ("PL1", "s1") and lists[1][0] == A.LIKED_SONGS
+        assert await api.playlist_track_ids(A.LIKED_SONGS) == ["T0AAAAAAAA", "T1AAAAAAAA"]
+        api.total = 3                                            # neuer Lieblingssong -> anderer Stand
+        assert (await api.playlist_snapshots())[1] != lists[1]
+    asyncio.run(run())

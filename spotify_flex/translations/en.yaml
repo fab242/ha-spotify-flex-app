@@ -25,3 +25,6 @@ configuration:
   lyrics_aligner_token:
     name: Lyrics analysis (token)
     description: Only needed if ALIGNER_TOKEN is set in the container.
+  lyrics_only_playlists:
+    name: Lyrics analysis only for playlist tracks
+    description: Only analyse tracks that are in your own playlists. Newly added tracks are included the next time they play. Off = every track played.

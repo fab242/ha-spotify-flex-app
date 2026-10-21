@@ -25,3 +25,6 @@ configuration:
   lyrics_aligner_token:
     name: Liedtext-Analyse (Token)
     description: Nur nötig, wenn im Container ALIGNER_TOKEN gesetzt ist.
+  lyrics_only_playlists:
+    name: Liedtext-Analyse nur für Playlist-Titel
+    description: Nur Titel analysieren, die in deinen eigenen Playlists stehen. Neu hinzugefügte Titel sind beim nächsten Abspielen dabei. Aus = jeder gespielte Titel.

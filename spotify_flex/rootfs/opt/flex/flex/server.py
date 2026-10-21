@@ -25,7 +25,7 @@ from .groups import GroupStore
 from .speakercfg import SpeakerConfig
 from .eq import Equalizer, EqError
 from .announce import Announcer, MediaPrep
-from .lyricsync import AlignerClient, Lyrics, LyricSync
+from .lyricsync import AlignerClient, Lyrics, LyricSync, PlaylistIndex
 from .receiver import Librespot, MetaPipe, OwnTone
 
 logging.basicConfig(level=logging.INFO, format="[spotify-flex] %(levelname)s %(message)s")
@@ -98,7 +98,10 @@ class App:
         url = str(self.options.get("lyrics_aligner_url") or "").strip()
         self.lyricsync = LyricSync(self.session, Lyrics(self.session, VERSION),
                                    AlignerClient(self.session, url, str(self.options.get("lyrics_aligner_token") or "")) if url else None,
-                                   lambda: (self.status, self.status_at), no_lyrics_file="/data/lyrics_none.json")
+                                   lambda: (self.status, self.status_at), no_lyrics_file="/data/lyrics_none.json",
+                                   playlists=PlaylistIndex(self.api.playlist_snapshots, self.api.playlist_track_ids,
+                                                           "/data/lyrics_playlists.json")
+                                   if self.options.get("lyrics_only_playlists", True) is not False else None)
         self.lyricsync.start()
         self.tasks = [
             asyncio.create_task(self.receiver.events(self.on_event, self.stop)),

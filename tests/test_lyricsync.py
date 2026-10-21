@@ -235,3 +235,61 @@ def test_pending_skips_exact_and_tracks_without_lyrics(tmp_path):
         again = L.LyricSync(None, FakeLyrics(LINES), Cov(), Clock(), no_lyrics_file=str(f))
         assert "CCCCCCCCCC" in again.no_lyrics                       # bleibt über Neustarts erhalten
     asyncio.run(run())
+
+
+def test_only_tracks_from_own_playlists_are_analysed(tmp_path):
+    calls = {"lists": 0, "tracks": []}
+    lists = [("PL1", "s1"), ("PL2", "s1"), ("FOREIGN", "x")]
+    content = {"PL1": ["AAAAAAAAAAAAAAAAAAAAAA"], "PL2": []}
+
+    class Forbidden(Exception):
+        status = 403
+
+    async def list_playlists():
+        calls["lists"] += 1
+        return list(lists)
+
+    async def list_tracks(pid):
+        calls["tracks"].append(pid)
+        if pid == "FOREIGN":
+            raise Forbidden()
+        return list(content[pid])
+
+    async def run():
+        path = str(tmp_path / "pl.json")
+        idx = L.PlaylistIndex(list_playlists, list_tracks, path)
+        clock = Clock(uri="spotify:track:BBBBBBBBBBBBBBBBBBBBBB")
+        al = FakeAligner()
+        sync = L.LyricSync(None, FakeLyrics(LINES), al, clock, playlists=idx)
+        sent = []
+        sync._post = lambda item: sent.append(item)
+        _pump(sync, clock, 0.3, 0)
+        await asyncio.sleep(0.15)
+        _pump(sync, clock, 12, 20000)
+        assert sync.feed.state == "off" and not [s for s in sent if s[0] == "audio"]
+        assert not [c for c in al.calls if c[1].endswith("/start")]           # Container nicht bemüht
+        assert "BBBBBBBBBBBBBBBBBBBBBB" not in sync.skip                        # später neu prüfbar
+        assert idx.playlists.keys() == {"PL1", "PL2"}                           # fremde Playlist zählt nicht
+        # Titel aus einer Playlist wird analysiert
+        clock.uri = "spotify:track:AAAAAAAAAAAAAAAAAAAAAA"
+        clock.seek(0)
+        _pump(sync, clock, 0.3, 40000)
+        await asyncio.sleep(0.15)
+        assert sync.feed.state == "active"
+        # Titel wird zu PL2 hinzugefügt: neuer Snapshot -> beim nächsten Abspielen dabei (Drossel abgelaufen)
+        content["PL2"] = ["BBBBBBBBBBBBBBBBBBBBBB"]
+        lists[1] = ("PL2", "s2")
+        idx.refreshed_at -= idx.MISS_REFRESH_S + 1
+        calls["tracks"].clear()
+        clock.uri = "spotify:track:BBBBBBBBBBBBBBBBBBBBBB"
+        clock.seek(0)
+        _pump(sync, clock, 0.3, 80000)
+        await asyncio.sleep(0.15)
+        assert sync.feed.state == "active"
+        assert "PL1" not in calls["tracks"]                                     # unveränderte nicht neu gelesen
+        again = L.PlaylistIndex(list_playlists, list_tracks, path)               # bleibt über Neustarts
+        assert "BBBBBBBBBBBBBBBBBBBBBB" in again.ids and again.loaded
+        # pending: Titel außerhalb der Playlists erscheinen nicht
+        r = await sync.pending(["spotify:track:CCCCCCCCCCCCCCCCCCCCCC", "spotify:track:BBBBBBBBBBBBBBBBBBBBBB"])
+        assert r["pending"] == ["spotify:track:BBBBBBBBBBBBBBBBBBBBBB"]
+    asyncio.run(run())

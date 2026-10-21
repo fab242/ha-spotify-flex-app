@@ -204,3 +204,7 @@
 ## 1.12.0
 - Neuer Dienst `spotify_flex_app.lyrics_play_pending`: spielt aus einer Playlist oder einem Album nur die Titel, deren Liedtext noch nicht exakt analysiert ist (max. 100 auf einmal). Titel ohne synchronen Liedtext werden dauerhaft gemerkt und nicht mitgezählt.
 - Statusabfrage der Liedtext-Analyse (`/api/lyrics/health`) zur Fehlersuche.
+
+## 1.13.0
+- Liedtext-Analyse nur noch für Titel aus den eigenen Playlists (neue Option *Liedtext-Analyse nur für Playlist-Titel*, Standard an). Die Titelliste wird alle 30 Minuten über die `snapshot_id` abgeglichen (unveränderte Playlists werden nicht neu gelesen) und in `/data/lyrics_playlists.json` gespeichert. Ein gerade hinzugefügter Titel ist beim nächsten Abspielen dabei.
+- „Noch nicht exakte abspielen“ zählt nur Titel, die auch analysiert werden.

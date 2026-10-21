@@ -159,13 +159,117 @@ class TrackFeed:
         return self.state == "active"
 
 
+class PlaylistIndex:
+    """Welche Titel in den eigenen Playlists stehen – nur diese werden analysiert.
+
+    Gelesen wird ``/me/playlists`` (alle Seiten) und pro Playlist die Titelliste. Spotify liefert zu jeder
+    Playlist eine ``snapshot_id``; ist sie unverändert, wird die Titelliste nicht neu geholt. Der Stand liegt in
+    ``/data/lyrics_playlists.json`` und übersteht Neustarts. Aktualisiert wird alle 30 Minuten und zusätzlich,
+    wenn ein Titel läuft, der noch nicht bekannt ist (höchstens alle 3 Minuten) – so ist ein gerade
+    hinzugefügter Titel sofort dabei. Playlists, deren Titel Spotify nicht herausgibt (fremde), zählen nicht.
+    """
+
+    REFRESH_S = 1800
+    MISS_REFRESH_S = 180
+
+    def __init__(self, list_playlists: Callable[[], Awaitable[list[tuple[str, str]]]],
+                 list_tracks: Callable[[str], Awaitable[list[str]]], path: str | None = None) -> None:
+        self.list_playlists = list_playlists
+        self.list_tracks = list_tracks
+        self.path = path
+        self.playlists: dict[str, dict] = {}      # id -> {"snapshot": str, "ids": [track_id, …]}
+        self.ids: set[str] = set()
+        self.loaded = False                        # mindestens einmal erfolgreich gelesen
+        self.refreshed_at = 0.0
+        self.last_error: str | None = None
+        self._lock = asyncio.Lock()
+        if path:
+            try:
+                data = json.loads(open(path, encoding="utf-8").read())
+                self.playlists = {k: v for k, v in (data.get("playlists") or {}).items() if isinstance(v, dict)}
+                self.refreshed_at = float(data.get("refreshed_at") or 0)
+                self.loaded = bool(self.playlists)
+                self._rebuild()
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+
+    def _rebuild(self) -> None:
+        self.ids = {t for p in self.playlists.values() for t in p.get("ids") or []}
+
+    def _save(self) -> None:
+        if not self.path:
+            return
+        try:
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"refreshed_at": self.refreshed_at, "playlists": self.playlists}, fh)
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+    async def refresh(self, force: bool = False, min_age: float | None = None) -> bool:
+        """Liste neu lesen, wenn sie älter als ``min_age`` (Standard 30 min) ist. True = gelesen."""
+        age = time.time() - self.refreshed_at
+        if not force and age < (self.REFRESH_S if min_age is None else min_age):
+            return False
+        async with self._lock:
+            if not force and time.time() - self.refreshed_at < (self.REFRESH_S if min_age is None else min_age):
+                return False                          # parallel schon erledigt
+            try:
+                lists = await self.list_playlists()
+            except Exception as err:  # noqa: BLE001
+                self.last_error = str(err)[:200]
+                self.refreshed_at = time.time() - self.REFRESH_S + 300   # in 5 min erneut versuchen
+                _LOGGER.warning("Playlists für die Liedtext-Analyse nicht lesbar: %s", err)
+                return False
+            new: dict[str, dict] = {}
+            fetched = 0
+            for pid, snapshot in lists:
+                old = self.playlists.get(pid)
+                if old and snapshot and old.get("snapshot") == snapshot:
+                    new[pid] = old
+                    continue
+                try:
+                    ids = await self.list_tracks(pid)
+                    fetched += 1
+                except Exception as err:  # noqa: BLE001 – fremde Playlist (403) o. Ä.
+                    status = getattr(err, "status", None)
+                    if status not in (403, 404) and old:
+                        new[pid] = old                # vorübergehender Fehler: alten Stand behalten
+                    continue
+                new[pid] = {"snapshot": snapshot, "ids": ids}
+            self.playlists = new
+            self._rebuild()
+            self.refreshed_at = time.time()
+            self.loaded = True
+            self.last_error = None
+            self._save()
+            _LOGGER.info("Liedtext-Analyse: %d Titel in %d Playlists (%d neu gelesen)",
+                         len(self.ids), len(self.playlists), fetched)
+            return True
+
+    async def contains(self, track_id: str) -> bool:
+        """Steht der Titel in einer eigenen Playlist? Unbekannt -> Liste (gedrosselt) auffrischen."""
+        await self.refresh()
+        if track_id in self.ids:
+            return True
+        if await self.refresh(min_age=self.MISS_REFRESH_S):
+            return track_id in self.ids
+        return False
+
+    def state(self) -> dict:
+        return {"loaded": self.loaded, "playlists": len(self.playlists), "tracks": len(self.ids),
+                "refreshed_at": int(self.refreshed_at) or None, "error": self.last_error}
+
+
 class LyricSync:
     """Verbindet Abzweig, Empfänger-Status und Analyse-Container."""
 
     def __init__(self, session: aiohttp.ClientSession, lyrics: Lyrics, aligner: AlignerClient | None,
                  status: Callable[[], tuple[dict | None, float]], tap_path: str = TAP_PATH,
-                 no_lyrics_file: str | None = None) -> None:
+                 no_lyrics_file: str | None = None, playlists: PlaylistIndex | None = None) -> None:
         self.lyrics = lyrics
+        self.playlists = playlists                    # gesetzt: nur Titel aus eigenen Playlists analysieren
         self.aligner = aligner
         self.status = status
         self.tap_path = tap_path
@@ -180,6 +284,7 @@ class LyricSync:
                 pass
         self._task: asyncio.Task | None = None
         self._sender: asyncio.Task | None = None
+        self._indexer: asyncio.Task | None = None
         self.outbox: asyncio.Queue = asyncio.Queue(maxsize=12)
 
     # ------------------------------------------------------------- Lebenszyklus
@@ -187,12 +292,24 @@ class LyricSync:
         if self.aligner and self.aligner.url and not self._task:
             self._task = asyncio.ensure_future(self._read_tap())
             self._sender = asyncio.ensure_future(self._send_loop())
+            if self.playlists:
+                self._indexer = asyncio.ensure_future(self._index_loop())
+
+    async def _index_loop(self) -> None:
+        """Playlist-Liste im Hintergrund aktuell halten (wenige Abrufe dank snapshot_id)."""
+        await asyncio.sleep(20)                       # Anmeldung bei Spotify abwarten
+        while True:
+            try:
+                await self.playlists.refresh()
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Playlist-Liste konnte nicht aufgefrischt werden")
+            await asyncio.sleep(300)
 
     async def stop(self) -> None:
-        for task in (self._task, self._sender):
+        for task in (self._task, self._sender, self._indexer):
             if task:
                 task.cancel()
-        self._task = self._sender = None
+        self._task = self._sender = self._indexer = None
 
     async def _send_loop(self) -> None:
         """Verschickt Audio, Start und Ende der Reihe nach – der Abzweig wird dabei weiter gelesen."""
@@ -322,6 +439,10 @@ class LyricSync:
             if track.get("uri") != uri:
                 feed.state = "off"
                 return
+            if self.playlists and not await self.playlists.contains(feed.track_id):
+                feed.state = "off"                        # nicht in einer Playlist: keine Analyse
+                feed.held.clear()
+                return
             res = await self.lyrics.fetch(uri, track.get("name") or "", ", ".join(track.get("artist_names") or []),
                                           track.get("album_name"), track.get("duration"))
             if not res["lines"]:
@@ -361,6 +482,8 @@ class LyricSync:
     async def pending(self, uris: list[str]) -> dict:
         """Titel einer Liste, die noch keine genauen Wortzeiten haben (Reihenfolge bleibt).
         Titel ohne synchronen Liedtext zählen nicht – dort gibt es nichts zu analysieren."""
+        if self.playlists:
+            await self.playlists.refresh()
         cov = await self.coverage(uris)
         if not cov.get("available"):
             return {"available": False, "pending": [], "total": cov.get("total", 0)}
@@ -370,6 +493,8 @@ class LyricSync:
             m = SPOTIFY_TRACK.match(u or "")
             if not m or u in seen or u in done or m.group(1) in self.no_lyrics:
                 continue
+            if self.playlists and m.group(1) not in self.playlists.ids:
+                continue                                  # würde ohnehin nicht analysiert
             seen.add(u)
             todo.append(u)
         return {"available": True, "pending": todo, "total": cov.get("total", 0), "exact": cov.get("exact", 0)}
@@ -380,7 +505,9 @@ class LyricSync:
             return {"configured": False}
         res = await self.aligner.call("GET", "/health", timeout=10)
         return {"configured": True, "reachable": res is not None, "error": self.aligner.last_error,
-                "aligner": res, "no_lyrics": len(self.no_lyrics)}
+                "aligner": res, "no_lyrics": len(self.no_lyrics),
+                "scope": "playlists" if self.playlists else "all",
+                "playlists": self.playlists.state() if self.playlists else None}
 
     async def track_detail(self, track_id: str) -> dict | None:
         return await self.aligner.call("GET", f"/tracks/{track_id}", timeout=10) if self.aligner else None
@@ -417,12 +544,14 @@ class LyricSync:
         if res is None:   # Container nicht erreichbar: keine Anzeige statt „0 von N“
             return {"available": False, "exact": 0, "total": len(ids)}
         tracks = res.get("tracks") or {}
-        exact = sum(1 for t in tracks.values() if t.get("complete"))
+        exact = sum(1 for k, t in tracks.items() if k in ids and t.get("complete"))
         return {"available": True, "exact": exact, "total": len(ids),
-                "tracks": {ids[k]: v for k, v in tracks.items()}}
+                "tracks": {ids[k]: v for k, v in tracks.items() if k in ids}}
 
     def state(self) -> dict:
         return {"configured": bool(self.aligner and self.aligner.url),
                 "reachable": bool(self.aligner and self.aligner.available),
                 "error": self.aligner.last_error if self.aligner else None,
-                "current": self.feed.track_id if self.feed and self.feed.active else None}
+                "current": self.feed.track_id if self.feed and self.feed.active else None,
+                "scope": "playlists" if self.playlists else "all",
+                "playlist_tracks": len(self.playlists.ids) if self.playlists else None}

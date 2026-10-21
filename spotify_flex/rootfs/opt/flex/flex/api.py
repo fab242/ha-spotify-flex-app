@@ -384,6 +384,34 @@ class SpotifyClient:
             data = await self.request("GET", f"/playlists/{pid}/tracks", params=query, cache_ttl=120)
         return normalize_page(data, offset)
 
+    async def playlist_snapshots(self, max_pages: int = 40) -> list[tuple[str, str]]:
+        """Alle Playlists des Kontos als (id, snapshot_id) – für die Liedtext-Analyse."""
+        out: list[tuple[str, str]] = []
+        offset = 0
+        for _ in range(max_pages):
+            data = await self.request("GET", "/me/playlists", params={"limit": PAGE_LIMIT, "offset": offset})
+            items = data.get("items") if isinstance(data, dict) and isinstance(data.get("items"), list) else []
+            for it in items:
+                if isinstance(it, dict) and it.get("id"):
+                    out.append((str(it["id"]), str(it.get("snapshot_id") or "")))
+            if not (isinstance(data, dict) and data.get("next")) or not items:
+                break
+            offset += len(items)
+        return out
+
+    async def playlist_track_ids(self, playlist_id: str, max_pages: int = 200) -> list[str]:
+        """IDs aller Musiktitel einer Playlist (ohne Folgen und lokale Dateien)."""
+        ids: list[str] = []
+        offset: int | None = 0
+        for _ in range(max_pages):
+            page = await self.playlist_items(playlist_id, offset or 0)
+            ids += [str(it["uri"]).rsplit(":", 1)[1] for it in page.get("items") or []
+                    if it.get("type") == "track" and str(it.get("uri", "")).startswith("spotify:track:")]
+            offset = page.get("next_offset")
+            if not offset:
+                break
+        return ids
+
     async def album_tracks(self, album_id: str, offset: int = 0) -> dict:
         album = await self.request("GET", f"/albums/{valid_id(album_id)}", cache_ttl=600)
         page = await self.page(f"/albums/{valid_id(album_id)}/tracks", offset)

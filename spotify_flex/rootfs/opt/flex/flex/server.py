@@ -96,9 +96,10 @@ class App:
         self.auth = WebAuth(self.session, self.options.get("client_id", ""))
         self.api = SpotifyClient(self.session, self.auth.token)
         url = str(self.options.get("lyrics_aligner_url") or "").strip()
-        self.lyricsync = LyricSync(self.session, Lyrics(self.session, VERSION),
+        self.lyricsync = LyricSync(self.session, Lyrics(self.session, VERSION,
+                                                         self.options.get("lyrics_extra_sources", True) is not False),
                                    AlignerClient(self.session, url, str(self.options.get("lyrics_aligner_token") or "")) if url else None,
-                                   lambda: (self.status, self.status_at), no_lyrics_file="/data/lyrics_none.json",
+                                   lambda: (self.status, self.status_at), no_lyrics_file="/data/lyrics_none_v2.json",
                                    playlists=PlaylistIndex(self.api.playlist_snapshots, self.api.playlist_track_ids,
                                                            "/data/lyrics_playlists.json")
                                    if self.options.get("lyrics_only_playlists", True) is not False else None)
@@ -772,7 +773,7 @@ def build_app() -> web.Application:
         return ok(await speakers_changed())
 
     # ---- Durchsagen (TTS, Nachrichten, Radio-Links) über die AirPlay-Lautsprecher
-    # ---- Liedtexte (lrclib + genaue Wortzeiten aus der Liedtext-Analyse)
+    # ---- Liedtexte (lrclib/Netease + genaue Wortzeiten aus der Liedtext-Analyse)
     @r.get("/api/lyrics")
     async def api_lyrics(request):
         q = request.query

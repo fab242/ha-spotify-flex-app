@@ -211,3 +211,9 @@
 
 ## 1.13.1
 - Liedtext-Analyse: Lieblingssongs zählen wie eine Playlist (Abgleich über Anzahl und zuletzt hinzugefügten Titel).
+
+## 1.14.0
+- Mehr Liedtexte: Findet lrclib.net nichts, sucht die App zusätzlich bei Netease Cloud Music (neue Option *Weitere Liedtext-Quellen*, Standard an). Treffer zählen nur bei passendem Titel, Künstler und Länge (±8 s); Mitwirkenden-Zeilen („作词 : …“) werden entfernt.
+- lrclib-Suche robuster: zweiter Versuch mit bereinigtem Titel (ohne „- Remastered 2011“, „(feat. …)“, „- Radio Edit“ …), Suche auch über alle Künstler; Suchtreffer in falscher Länge (andere Fassung) werden verworfen.
+- Ein synchroner Text schlägt einen reinen Klartext, auch wenn er aus der zweiten Quelle kommt.
+- Titel ohne Liedtext werden 6 Stunden lang nicht erneut gesucht. Die dauerhafte Liste „ohne Liedtext“ der Liedtext-Analyse beginnt neu (`/data/lyrics_none_v2.json`), damit bisherige Fehlschläge mit den neuen Quellen noch einmal versucht werden.

@@ -73,7 +73,7 @@ data:
   wait: true                   # erst zurück, wenn alles gespielt ist
 ```
 
-Liedtexte kommen von lrclib.net (Titel, Künstler, Album und Dauer werden dorthin gesendet). Die Verzögerung zwischen Spotify und dem Lautsprecher misst die App laufend selbst (Attribut `audio_latency_ms` am Player).
+Liedtexte kommen von lrclib.net, als Ausweichquelle von Netease Cloud Music (Option *Weitere Liedtext-Quellen*, Standard an). Dorthin werden Titel, Künstler, Album und Dauer gesendet. Synchrone Texte haben Vorrang vor reinem Klartext, egal aus welcher Quelle; Titel ohne Treffer werden 6 Stunden lang nicht erneut gesucht. Die Verzögerung zwischen Spotify und dem Lautsprecher misst die App laufend selbst (Attribut `audio_latency_ms` am Player).
 
 ## Voraussetzungen und Grenzen
 

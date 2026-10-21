@@ -28,3 +28,6 @@ configuration:
   lyrics_only_playlists:
     name: Liedtext-Analyse nur für Playlist-Titel
     description: Nur Titel analysieren, die in deinen eigenen Playlists oder in den Lieblingssongs stehen. Neu hinzugefügte Titel sind beim nächsten Abspielen dabei. Aus = jeder gespielte Titel.
+  lyrics_extra_sources:
+    name: Weitere Liedtext-Quellen
+    description: Findet lrclib.net keinen Liedtext, wird zusätzlich bei Netease Cloud Music gesucht (inoffizielle Schnittstelle; Titel, Künstler und Länge werden dorthin gesendet). Aus = nur lrclib.net.

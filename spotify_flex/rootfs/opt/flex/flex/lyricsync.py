@@ -1,6 +1,6 @@
 """Liedtexte für die Kachel – und genaue Wortzeiten über den Analyse-Container (flex-lyrics-aligner).
 
-* Liedtext: lrclib.net (wie bisher in der Kachel), hier zentral geholt und pro Titel zwischengespeichert.
+* Liedtext: lrclib.net, als Ausweichquelle Netease Cloud Music; zentral geholt und pro Titel zwischengespeichert.
 * Genauigkeit: flex-eq zweigt das gespielte PCM nicht-blockierend nach /run/flex/tap.raw ab. Dieses Modul
   ordnet jede Probe der Titelposition zu und schickt sie stückweise an den Container im Heimnetz, der den
   Text Wort für Wort an den Gesang anlegt. Gespeichert werden dort nur Zeitstempel.
@@ -27,7 +27,7 @@ import aiohttp
 _LOGGER = logging.getLogger("flex.lyrics")
 
 TAP_PATH = "/run/flex/tap.raw"
-NO_LYRICS_FILE = "/data/lyrics_none.json"   # Titel ohne synchronen Liedtext (für „noch nicht exakt“)
+NO_LYRICS_FILE = "/data/lyrics_none_v2.json"   # Titel ohne synchronen Liedtext (für „noch nicht exakt“)
 RATE = 44100
 FRAME_BYTES = 4
 HEADER = struct.Struct("<4sIQI")   # "FXT2", Frames, Frame-Zähler, Bytes in der Pipe zu OwnTone
@@ -56,13 +56,51 @@ def parse_lrc(raw: str | None) -> list[dict]:
     return out
 
 
-class Lyrics:
-    """lrclib-Abruf mit Zwischenspeicher (im Speicher, pro Titel-URI)."""
+# Zusätze, die Spotify an Titel hängt, die aber nicht zum Liedtext gehören („Song - Remastered 2011“,
+# „Song (feat. X)“, „Song - Radio Edit“). Für die Suche werden sie abgeschnitten.
+_TITLE_SUFFIX = re.compile(r"\s+-\s+(?:.*\b(?:remaster(?:ed)?|version|edit|mix|mono|stereo|live|demo|session|"
+                           r"acoustic|single|bonus|deluxe|anniversary|recorded|from)\b.*)$", re.I)
+_TITLE_PAREN = re.compile(r"\s*[(\[](?:feat\.?|ft\.?|with|featuring|remaster(?:ed)?|\d{4} remaster|"
+                          r"radio edit|single version|album version|mono|stereo)\b[^)\]]*[)\]]", re.I)
+# Netease setzt Mitwirkende als Zeilen an den Anfang („作词 : …“) – kein Liedtext.
+_CREDIT = re.compile(r"^\s*(?:作词|作曲|编曲|制作人|混音|母带|和声|吉他|贝斯|鼓|词|曲|lyrics?\s+by|"
+                     r"composed\s+by|written\s+by|producers?)\s*[:：]", re.I)
+NETEASE = "https://music.163.com/api"
+DURATION_TOLERANCE_S = 8          # Suchtreffer weiter weg gelten als andere Fassung
+MISS_TTL_S = 6 * 3600             # „nichts gefunden“ so lange merken, danach erneut suchen
 
-    def __init__(self, session: aiohttp.ClientSession, version: str) -> None:
+
+def clean_title(title: str) -> str:
+    """Titel ohne Remaster-/Feat.-/Versions-Zusätze (für die Suche)."""
+    t = _TITLE_PAREN.sub("", title or "")
+    t = _TITLE_SUFFIX.sub("", t)
+    return re.sub(r"\s+", " ", t).strip() or (title or "").strip()
+
+
+def _norm(s: str) -> str:
+    """Vergleichsform: klein, ohne Akzente/Satzzeichen."""
+    import unicodedata
+    s = unicodedata.normalize("NFKD", clean_title(s or "")).encode("ascii", "ignore").decode() or (s or "")
+    return re.sub(r"[^a-z0-9一-鿿]+", "", s.lower())
+
+
+def _strip_credits(lines: list[dict]) -> list[dict]:
+    return [l for l in lines if not _CREDIT.match(l["text"])]
+
+
+class Lyrics:
+    """Liedtext-Abruf mit Zwischenspeicher (im Speicher, pro Titel-URI).
+
+    Reihenfolge: lrclib (genau, dann mit bereinigtem Titel, dann Suche) → Netease (optional).
+    Ein synchroner Text schlägt immer einen reinen Klartext, egal aus welcher Quelle.
+    """
+
+    def __init__(self, session: aiohttp.ClientSession, version: str, extra_sources: bool = True) -> None:
         self._s = session
         self._ua = f"spotify-flex {version} (https://github.com/fab242/ha-spotify-flex-app)"
+        self.extra_sources = extra_sources
         self.cache: OrderedDict[str, dict] = OrderedDict()
+        self.misses: OrderedDict[str, float] = OrderedDict()   # uri -> Zeitpunkt des letzten Fehlschlags
         self._pending: dict[str, asyncio.Task] = {}
 
     async def _get(self, path: str, params: dict) -> Any:
@@ -73,10 +111,22 @@ class Lyrics:
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
             return None
 
+    async def _ne_get(self, path: str, params: dict) -> Any:
+        try:
+            async with self._s.get(f"{NETEASE}/{path}", params=params,
+                                   headers={"Referer": "https://music.163.com/", "User-Agent": "Mozilla/5.0"},
+                                   timeout=aiohttp.ClientTimeout(total=10)) as r:
+                return await r.json(content_type=None) if r.status == 200 else None
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            return None
+
     async def fetch(self, uri: str, title: str, artist: str, album: str | None, duration_ms: int | None) -> dict:
         if uri in self.cache:
             self.cache.move_to_end(uri)
             return self.cache[uri]
+        missed = self.misses.get(uri)
+        if missed is not None and time.monotonic() - missed < MISS_TTL_S:
+            return {"lines": [], "text": "", "source": None}
         if uri not in self._pending:
             self._pending[uri] = asyncio.ensure_future(self._fetch(title, artist, album, duration_ms))
         try:
@@ -84,28 +134,116 @@ class Lyrics:
         finally:
             self._pending.pop(uri, None)
         if res["lines"] or res["text"]:
+            self.misses.pop(uri, None)
             self.cache[uri] = res
             while len(self.cache) > 300:
                 self.cache.popitem(last=False)
+        else:
+            self.misses[uri] = time.monotonic()
+            while len(self.misses) > 2000:
+                self.misses.popitem(last=False)
         return res
 
     async def _fetch(self, title: str, artist: str, album: str | None, duration_ms: int | None) -> dict:
-        artist = (artist or "").split(",")[0].strip()
-        params = {"track_name": title, "artist_name": artist}
-        if album:
-            params["album_name"] = album
-        if duration_ms:
-            params["duration"] = str(round(duration_ms / 1000))
-        hit = await self._get("get", params)
-        if not hit or not (hit.get("syncedLyrics") or hit.get("plainLyrics")):
-            found = await self._get("search", {"track_name": title, "artist_name": artist})
-            if isinstance(found, list) and found:
-                dur = (duration_ms or 0) / 1000
-                synced = [x for x in found if x.get("syncedLyrics")]
-                hit = sorted(synced, key=lambda x: abs((x.get("duration") or 0) - dur))[0] if synced else found[0]
-        lines = parse_lrc((hit or {}).get("syncedLyrics"))
-        return {"lines": lines, "text": "" if lines else str((hit or {}).get("plainLyrics") or "").strip(),
-                "source": "lrclib" if hit else None}
+        artists = [a.strip() for a in (artist or "").split(",") if a.strip()]
+        plain: dict | None = None
+        hit = await self._lrclib(title, artists, album, duration_ms)
+        if hit:
+            if hit["lines"]:
+                return hit
+            plain = hit
+        if self.extra_sources:
+            ne = await self._netease(title, artists, duration_ms)
+            if ne and ne["lines"]:
+                return ne
+            plain = plain or ne
+        return plain or {"lines": [], "text": "", "source": None}
+
+    @staticmethod
+    def _result(raw_synced: str | None, raw_plain: str | None, source: str) -> dict | None:
+        lines = _strip_credits(parse_lrc(raw_synced))
+        text = "" if lines else str(raw_plain or "").strip()
+        return {"lines": lines, "text": text, "source": source} if (lines or text) else None
+
+    async def _lrclib(self, title: str, artists: list[str], album: str | None, duration_ms: int | None) -> dict | None:
+        main = artists[0] if artists else ""
+        cleaned = clean_title(title)
+        dur = round(duration_ms / 1000) if duration_ms else None
+        plain = None
+        # 1) genaue Abfrage – erst wie bei Spotify, dann mit bereinigtem Titel (ohne Album, das passt dann oft nicht)
+        attempts = [(title, main, album)]
+        if cleaned != title:
+            attempts.append((cleaned, main, None))
+        for t, a, alb in attempts:
+            params = {"track_name": t, "artist_name": a}
+            if alb:
+                params["album_name"] = alb
+            if dur:
+                params["duration"] = str(dur)
+            got = await self._get("get", params)
+            if isinstance(got, dict):
+                res = self._result(got.get("syncedLyrics"), got.get("plainLyrics"), "lrclib")
+                if res and res["lines"]:
+                    return res
+                plain = plain or res
+        # 2) Suche – Treffer nur in passender Länge, synchron bevorzugt
+        queries = [{"track_name": cleaned, "artist_name": main}]
+        if len(artists) > 1:
+            queries.append({"q": f"{cleaned} {' '.join(artists)}"})
+        queries.append({"q": f"{cleaned} {main}".strip()})
+        for q in queries:
+            found = await self._get("search", q)
+            if not isinstance(found, list) or not found:
+                continue
+            found = [x for x in found if isinstance(x, dict) and not x.get("instrumental")]
+            if dur:
+                found = [x for x in found if abs((x.get("duration") or dur) - dur) <= DURATION_TOLERANCE_S]
+            want = _norm(cleaned)
+            found = [x for x in found if not want or want in _norm(x.get("trackName") or "")
+                     or _norm(x.get("trackName") or "") in want] or []
+            found.sort(key=lambda x: abs((x.get("duration") or 0) - (dur or 0)))
+            for x in found:
+                res = self._result(x.get("syncedLyrics"), x.get("plainLyrics"), "lrclib")
+                if res and res["lines"]:
+                    return res
+                plain = plain or res
+        return plain
+
+    async def _netease(self, title: str, artists: list[str], duration_ms: int | None) -> dict | None:
+        """Netease Cloud Music: großer Bestand an synchronen Texten, auch für westliche Titel.
+        Inoffizielle öffentliche Schnittstelle – Treffer nur bei passendem Titel, Künstler und Länge."""
+        cleaned = clean_title(title)
+        found = await self._ne_get("search/get", {"s": f"{cleaned} {artists[0] if artists else ''}".strip(),
+                                                  "type": "1", "limit": "10"})
+        songs = ((found or {}).get("result") or {}).get("songs") or []
+        want_t, want_a = _norm(cleaned), {_norm(a) for a in artists}
+        cands = []
+        for s in songs:
+            if not isinstance(s, dict) or not s.get("id"):
+                continue
+            nt = _norm(s.get("name") or "")
+            if want_t and not (want_t == nt or (want_t in nt and len(nt) <= len(want_t) + 4)):
+                continue
+            names = {_norm(a.get("name") or "") for a in s.get("artists") or [] if isinstance(a, dict)}
+            if want_a and not (want_a & names):
+                continue
+            d = (s.get("duration") or 0) / 1000
+            if duration_ms and d and abs(d - duration_ms / 1000) > DURATION_TOLERANCE_S:
+                continue
+            cands.append((abs(d - (duration_ms or 0) / 1000) if d and duration_ms else 99, s["id"]))
+        plain = None
+        for _, sid in sorted(cands)[:3]:
+            lyr = await self._ne_get("song/lyric", {"id": str(sid), "lv": "1", "kv": "1", "tv": "-1"})
+            if not isinstance(lyr, dict) or lyr.get("nolyric") or lyr.get("uncollected"):
+                continue
+            raw = (lyr.get("lrc") or {}).get("lyric")
+            lines = _strip_credits(parse_lrc(raw))
+            if lines:
+                return {"lines": lines, "text": "", "source": "netease"}
+            text = "\n".join(l for l in (TS.sub("", x).strip() for x in str(raw or "").splitlines())
+                             if l and not _CREDIT.match(l))
+            plain = plain or ({"lines": [], "text": text, "source": "netease"} if text else None)
+        return plain
 
 
 class AlignerClient:

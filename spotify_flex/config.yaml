@@ -1,5 +1,5 @@
 name: Spotify Flex
-version: "1.13.1"
+version: "1.14.0"
 slug: spotify_flex
 description: Eigenständiger Spotify-Player mit Connect-Empfänger und AirPlay-Ausgabe an HomePods
 url: https://github.com/fab242/ha-spotify-flex-app
@@ -33,6 +33,7 @@ options:
   ha_integration: true
   lyrics_aligner_url: ""
   lyrics_only_playlists: true
+  lyrics_extra_sources: true
 schema:
   device_name: str
   client_id: str?
@@ -44,3 +45,4 @@ schema:
   lyrics_aligner_url: str?
   lyrics_aligner_token: password?
   lyrics_only_playlists: bool?
+  lyrics_extra_sources: bool?

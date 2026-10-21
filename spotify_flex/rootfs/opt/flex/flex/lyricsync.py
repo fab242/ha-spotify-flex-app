@@ -88,6 +88,15 @@ def _strip_credits(lines: list[dict]) -> list[dict]:
     return [l for l in lines if not _CREDIT.match(l["text"])]
 
 
+EXACT_SHARE = 0.5   # „exakt“ erst, wenn mindestens so viele Zeilen wirklich auf dem Gesang liegen
+
+
+def exact_enough(res: dict | None) -> bool:
+    """Analyse fertig UND der Großteil der Zeilen hat echte Wortzeiten (sonst nur lrclib-Zeiten)."""
+    total = (res or {}).get("total") or 0
+    return bool(res and res.get("complete") and total and (res.get("aligned") or 0) >= EXACT_SHARE * total)
+
+
 class Lyrics:
     """Liedtext-Abruf mit Zwischenspeicher (im Speicher, pro Titel-URI).
 
@@ -693,7 +702,7 @@ class LyricSync:
         cov = await self.coverage(uris)
         if not cov.get("available"):
             return {"available": False, "pending": [], "total": cov.get("total", 0)}
-        done = {u for u, v in (cov.get("tracks") or {}).items() if v.get("complete")}
+        done = {u for u, v in (cov.get("tracks") or {}).items() if exact_enough(v)}
         todo, seen = [], set()
         for u in uris:
             m = SPOTIFY_TRACK.match(u or "")
@@ -746,11 +755,15 @@ class LyricSync:
         texts = [l["text"] for l in out["lines"]]
         if [l["text"] for l in al.get("lines", [])] != texts:
             return out                                  # anderer Liedtext als analysiert – nicht mischen
+        retimed = bool(al.get("retimed")) and all(a.get("t") is not None for a in al["lines"])
         for line, a in zip(out["lines"], al["lines"]):
             if a.get("words"):
                 line["words"] = a["words"]
-        out.update(aligned=al.get("aligned", 0), total=al.get("total", 0), exact=bool(al.get("complete")),
-                   analysis="done" if al.get("complete") else "running")
+            if retimed:                                 # lrclib-Zeiten passten nicht zu dieser Fassung
+                line["t"] = int(a["t"])
+        good = exact_enough(al)
+        out.update(aligned=al.get("aligned", 0), total=al.get("total", 0), exact=good, retimed=retimed,
+                   analysis="done" if good else "unsure" if al.get("complete") else "running")
         return out
 
     async def coverage(self, uris: list[str]) -> dict:
@@ -761,7 +774,7 @@ class LyricSync:
         if res is None:   # Container nicht erreichbar: keine Anzeige statt „0 von N“
             return {"available": False, "exact": 0, "total": len(ids)}
         tracks = res.get("tracks") or {}
-        exact = sum(1 for k, t in tracks.items() if k in ids and t.get("complete"))
+        exact = sum(1 for k, t in tracks.items() if k in ids and exact_enough(t))
         return {"available": True, "exact": exact, "total": len(ids),
                 "tracks": {ids[k]: v for k, v in tracks.items() if k in ids}}
 

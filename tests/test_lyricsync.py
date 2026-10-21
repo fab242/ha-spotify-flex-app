@@ -223,7 +223,7 @@ def test_pending_skips_exact_and_tracks_without_lyrics(tmp_path):
     class Cov(FakeAligner):
         async def call(self, method, path, *, json_body=None, data=None, params=None, timeout=20):
             if path == "/lookup":
-                return {"tracks": {"AAAAAAAAAA": {"complete": True}, "BBBBBBBBBB": {"complete": False}}}
+                return {"tracks": {"AAAAAAAAAA": {"complete": True, "aligned": 4, "total": 5}, "BBBBBBBBBB": {"complete": False}}}
             return await FakeAligner.call(self, method, path, json_body=json_body, data=data, params=params, timeout=timeout)
     async def run():
         f = tmp_path / "none.json"
@@ -367,4 +367,22 @@ def test_custom_lyrics_without_timestamps(tmp_path):
         # mit LRC-Zeiten wie lrclib; leer = löschen
         assert sync.set_custom(uri, "[00:09.00]Erste Zeile")["timed"]
         assert sync.set_custom(uri, "  ")["custom"] is False and lyr.custom(uri) is None
+    asyncio.run(run())
+
+
+def test_finished_but_hardly_matched_is_not_exact_and_retimed_times_win():
+    uri = "spotify:track:AAAAAAAAAAAAAAAAAAAAAA"
+
+    async def run():
+        al = FakeAligner()
+        sync = L.LyricSync(None, FakeLyrics(LINES), al, Clock())
+        al.result = {"complete": True, "aligned": 0, "total": 2,
+                     "lines": [{"t": 1000, "text": LINES[0]["text"]}, {"t": 4000, "text": LINES[1]["text"]}]}
+        out = await sync.for_track(uri, "Lied", "Band", None, 200000)
+        assert not out["exact"] and out["analysis"] == "unsure"          # kein „✓ exakt“ bei 0 Treffern
+        al.result = {"complete": True, "aligned": 2, "total": 2, "retimed": True,
+                     "lines": [{"t": 61000, "text": LINES[0]["text"], "words": [{"w": "Ich", "s": 61000, "e": 61200}]},
+                               {"t": 64500, "text": LINES[1]["text"], "words": [{"w": "und", "s": 64500, "e": 64700}]}]}
+        out = await sync.for_track(uri, "Lied", "Band", None, 200000)
+        assert out["exact"] and out["retimed"] and [l["t"] for l in out["lines"]] == [61000, 64500]
     asyncio.run(run())

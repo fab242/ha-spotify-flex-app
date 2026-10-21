@@ -220,3 +220,7 @@
 
 ## 1.15.0
 - Eigener Liedtext für Titel, die keine Quelle kennt: neuer Dienst `spotify_flex_app.set_lyrics` (und Knopf in der Kachel ab 2.5.0). Gespeichert in `/data/lyrics_custom/<Titel-ID>.txt`; eigener Text geht vor lrclib. Ohne Zeitstempel legt die Liedtext-Analyse (Container ≥ 1.2.0) den Text nach dem ersten ganzen Durchlauf an den Gesang an.
+
+## 1.16.0
+- Liedtext „exakt“ nur noch, wenn mindestens die Hälfte der Zeilen wirklich auf dem Gesang liegt. Sonst meldet die App `analysis: unsure`, die Kachel zeigt die Feinkorrektur, und „Noch nicht exakte abspielen“ nimmt den Titel wieder mit.
+- Hat der Analyse-Container (≥ 1.3.0) die lrclib-Zeiten verworfen (andere Fassung, z. B. Remix), nimmt die App seine Zeilenzeiten statt der von lrclib.

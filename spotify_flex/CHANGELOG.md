@@ -217,3 +217,6 @@
 - lrclib-Suche robuster: zweiter Versuch mit bereinigtem Titel (ohne „- Remastered 2011“, „(feat. …)“, „- Radio Edit“ …), Suche auch über alle Künstler; Suchtreffer in falscher Länge (andere Fassung) werden verworfen.
 - Ein synchroner Text schlägt einen reinen Klartext, auch wenn er aus der zweiten Quelle kommt.
 - Titel ohne Liedtext werden 6 Stunden lang nicht erneut gesucht. Die dauerhafte Liste „ohne Liedtext“ der Liedtext-Analyse beginnt neu (`/data/lyrics_none_v2.json`), damit bisherige Fehlschläge mit den neuen Quellen noch einmal versucht werden.
+
+## 1.15.0
+- Eigener Liedtext für Titel, die keine Quelle kennt: neuer Dienst `spotify_flex_app.set_lyrics` (und Knopf in der Kachel ab 2.5.0). Gespeichert in `/data/lyrics_custom/<Titel-ID>.txt`; eigener Text geht vor lrclib. Ohne Zeitstempel legt die Liedtext-Analyse (Container ≥ 1.2.0) den Text nach dem ersten ganzen Durchlauf an den Gesang an.

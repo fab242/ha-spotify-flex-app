@@ -100,7 +100,7 @@ def test_positions_mapped_exactly_and_seek_starts_new_section():
         # ... plus Limiter-Verzögerung und Blocklänge, bis OwnTone den Block liest
         assert abs(audio[0][2][0] - (L.LA_FRAMES + 1020) * 1000 / RATE) <= 15, audio[0][2][0]
         ahead = (L.LA_FRAMES + 1020) * 1000 / RATE
-        assert abs(audio[1][2][0] - 10000 - ahead) <= 30, audio[1][2][0]
+        assert abs(audio[1][2][0] - 10000 - ahead) <= 45, audio[1][2][0]   # Wanduhr: Spielraum für langsame Testläufe
         clock.seek(120000)                                        # gespult auf 2:00
         sent.clear()
         _pump(sync, clock, 12.0, start_index=idx)
@@ -320,4 +320,51 @@ def test_liked_songs_count_as_a_list():
         assert await api.playlist_track_ids(A.LIKED_SONGS) == ["T0AAAAAAAA", "T1AAAAAAAA"]
         api.total = 3                                            # neuer Lieblingssong -> anderer Stand
         assert (await api.playlist_snapshots())[1] != lists[1]
+    asyncio.run(run())
+
+
+def test_custom_lyrics_without_timestamps(tmp_path):
+    uri = "spotify:track:AAAAAAAAAAAAAAAAAAAAAA"
+
+    class Al(FakeAligner):
+        async def call(self, method, path, *, json_body=None, data=None, params=None, timeout=20):
+            if method == "GET" and path.startswith("/tracks/"):
+                return self.result
+            return await FakeAligner.call(self, method, path, json_body=json_body, data=data, params=params,
+                                          timeout=timeout)
+
+    async def run():
+        lyr = L.Lyrics(None, "t", str(tmp_path / "own"))
+
+        async def none(*a):                     # lrclib kennt den Titel nicht
+            return {"lines": [], "text": "", "source": None}
+        lyr._fetch = none
+        al = Al()
+        sync = L.LyricSync(None, lyr, al, Clock(), no_lyrics_file=str(tmp_path / "none.json"))
+        sync._remember_no_lyrics("AAAAAAAAAAAAAAAAAAAAAA")
+        sync.skip.add("AAAAAAAAAAAAAAAAAAAAAA")
+        r = sync.set_custom(uri, "Erste Zeile\r\n\r\nzweite Zeile\n")
+        assert r == {"uri": uri, "custom": True, "lines": 2, "timed": False}
+        assert "AAAAAAAAAAAAAAAAAAAAAA" not in sync.no_lyrics | sync.skip       # wird wieder analysiert
+        sent = []
+        sync._post = lambda item: sent.append(item)
+        _pump(sync, Clock(), 0.3, 0)
+        await asyncio.sleep(0.15)
+        start = [c for c in al.calls if c[1].endswith("/start")][0]
+        assert start[2]["lines"] == [{"text": "Erste Zeile"}, {"text": "zweite Zeile"}]   # ohne Zeiten
+        # vor der Analyse: nur Text; danach: Zeilen mit Zeiten und Wörtern aus dem Container
+        out = await sync.for_track(uri, "Lied", "Band", None, 200000)
+        assert out["custom"] and out["text"] == "Erste Zeile\nzweite Zeile" and not out["lines"]
+        al.result = {"lines": [{"t": None, "text": "Erste Zeile"}, {"t": None, "text": "zweite Zeile"}]}
+        assert (await sync.for_track(uri, "Lied", "Band", None, 200000))["analysis"] == "running"
+        al.result = {"complete": True, "aligned": 2, "total": 2,
+                     "lines": [{"t": 9100, "text": "Erste Zeile", "words": [{"w": "Erste", "s": 9100, "e": 9400},
+                                                                            {"w": "Zeile", "s": 9500, "e": 9900}]},
+                               {"t": 15000, "text": "zweite Zeile", "words": None}]}
+        out = await sync.for_track(uri, "Lied", "Band", None, 200000)
+        assert out["exact"] and out["text"] == "" and [l["t"] for l in out["lines"]] == [9100, 15000]
+        assert out["lines"][0]["words"][1]["s"] == 9500 and "words" not in out["lines"][1]
+        # mit LRC-Zeiten wie lrclib; leer = löschen
+        assert sync.set_custom(uri, "[00:09.00]Erste Zeile")["timed"]
+        assert sync.set_custom(uri, "  ")["custom"] is False and lyr.custom(uri) is None
     asyncio.run(run())

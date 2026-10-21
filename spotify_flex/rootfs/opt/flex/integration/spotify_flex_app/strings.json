@@ -205,6 +205,20 @@
           "description": "Nichts abspielen, nur die Anzahl liefern."
         }
       }
+    },
+    "set_lyrics": {
+      "name": "Eigenen Liedtext hinterlegen",
+      "description": "Speichert einen eigenen Liedtext für einen Titel, z. B. wenn lrclib keinen hat. Zeitstempel sind nicht nötig: Die Liedtext-Analyse legt den Text beim nächsten vollständigen Abspielen an den Gesang an. Leerer Text löscht den eigenen Liedtext.",
+      "fields": {
+        "uri": {
+          "name": "Titel",
+          "description": "spotify:track:… – leer = der laufende Titel."
+        },
+        "text": {
+          "name": "Liedtext",
+          "description": "Eine Zeile pro Liedzeile. Optional mit [mm:ss.xx]-Zeitstempeln wie in einer LRC-Datei."
+        }
+      }
     }
   }
 }

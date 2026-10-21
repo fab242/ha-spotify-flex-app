@@ -97,7 +97,8 @@ class App:
         self.api = SpotifyClient(self.session, self.auth.token)
         url = str(self.options.get("lyrics_aligner_url") or "").strip()
         self.lyricsync = LyricSync(self.session, Lyrics(self.session, VERSION,
-                                                         self.options.get("lyrics_extra_sources", True) is not False),
+                                                         self.options.get("lyrics_extra_sources", True) is not False,
+                                                         custom_dir="/data/lyrics_custom"),
                                    AlignerClient(self.session, url, str(self.options.get("lyrics_aligner_token") or "")) if url else None,
                                    lambda: (self.status, self.status_at), no_lyrics_file="/data/lyrics_none_v2.json",
                                    playlists=PlaylistIndex(self.api.playlist_snapshots, self.api.playlist_track_ids,
@@ -786,6 +787,22 @@ def build_app() -> web.Application:
         if not uri or not title:
             raise ValueError("Titel fehlt")
         return ok(await flex.lyricsync.for_track(uri, title, artist, album, int(dur) if dur else None))
+
+    @r.post("/api/lyrics/custom")
+    async def api_lyrics_custom(request):
+        """Eigenen Liedtext für einen Titel hinterlegen (leer = löschen). Ohne uri: der laufende Titel."""
+        data = await body(request)
+        uri = str(data.get("uri") or ((flex.status or {}).get("track") or {}).get("uri") or "")
+        if not re.match(r"^spotify:track:[A-Za-z0-9]{8,40}$", uri):
+            raise ValueError("Kein Spotify-Titel angegeben und gerade läuft keiner.")
+        return ok(flex.lyricsync.set_custom(uri, str(data.get("text") or "")))
+
+    @r.get("/api/lyrics/custom")
+    async def api_lyrics_custom_get(request):
+        uri = request.query.get("uri") or ((flex.status or {}).get("track") or {}).get("uri") or ""
+        own = flex.lyricsync.lyrics.custom(uri)
+        return ok({"uri": uri, "custom": bool(own), "text": (own or {}).get("text") or "\n".join(
+            l["text"] for l in (own or {}).get("lines") or [])})
 
     @r.post("/api/lyrics/coverage")
     async def api_lyrics_coverage(request):

@@ -95,8 +95,10 @@ class Lyrics:
     Ein synchroner Text schlägt immer einen reinen Klartext, egal aus welcher Quelle.
     """
 
-    def __init__(self, session: aiohttp.ClientSession, version: str, extra_sources: bool = True) -> None:
+    def __init__(self, session: aiohttp.ClientSession, version: str, extra_sources: bool = True,
+                 custom_dir: str | None = None) -> None:
         self._s = session
+        self.custom_dir = custom_dir            # eigene Liedtexte: <dir>/<Titel-ID>.txt
         self._ua = f"spotify-flex {version} (https://github.com/fab242/ha-spotify-flex-app)"
         self.extra_sources = extra_sources
         self.cache: OrderedDict[str, dict] = OrderedDict()
@@ -120,7 +122,52 @@ class Lyrics:
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
             return None
 
+    # ------------------------------------------------------------- eigene Liedtexte
+    def _custom_path(self, uri: str) -> str | None:
+        m = SPOTIFY_TRACK.match(uri or "")
+        return os.path.join(self.custom_dir, m.group(1) + ".txt") if (m and self.custom_dir) else None
+
+    def custom(self, uri: str) -> dict | None:
+        """Selbst hinterlegter Text: mit [mm:ss]-Zeiten wie lrclib, sonst Zeilen ohne Zeitstempel."""
+        path = self._custom_path(uri)
+        if not path or not os.path.exists(path):
+            return None
+        try:
+            raw = open(path, encoding="utf-8").read()
+        except OSError:
+            return None
+        lines = parse_lrc(raw)
+        if lines:
+            return {"lines": lines, "text": "", "plain_lines": [], "source": "custom"}
+        plain = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        return {"lines": [], "text": "\n".join(plain), "plain_lines": plain, "source": "custom"} if plain else None
+
+    def set_custom(self, uri: str, text: str) -> bool:
+        """Eigenen Text speichern (leer = löschen). True = jetzt ein eigener Text vorhanden."""
+        path = self._custom_path(uri)
+        if not path:
+            raise ValueError("Nur für Spotify-Titel (spotify:track:…)")
+        self.cache.pop(uri, None)
+        self.misses.pop(uri, None)
+        text = "\n".join(ln.rstrip() for ln in str(text or "").replace("\r\n", "\n").split("\n")).strip()
+        if not text:
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+            return False
+        if len(text) > 20000:
+            raise ValueError("Liedtext zu lang (max. 20 000 Zeichen)")
+        os.makedirs(self.custom_dir, exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+        os.replace(path + ".tmp", path)
+        return True
+
     async def fetch(self, uri: str, title: str, artist: str, album: str | None, duration_ms: int | None) -> dict:
+        own = self.custom(uri)
+        if own:
+            return own
         if uri in self.cache:
             self.cache.move_to_end(uri)
             return self.cache[uri]
@@ -583,13 +630,14 @@ class LyricSync:
                 return
             res = await self.lyrics.fetch(uri, track.get("name") or "", ", ".join(track.get("artist_names") or []),
                                           track.get("album_name"), track.get("duration"))
-            if not res["lines"]:
+            send = res["lines"] or [{"text": t} for t in res.get("plain_lines") or []]
+            if not send:
                 self.skip.add(feed.track_id)
                 self._remember_no_lyrics(feed.track_id)
                 feed.state = "off"
                 return
             started = await self.aligner.call("POST", f"/tracks/{feed.track_id}/start", json_body={
-                "duration_ms": int(track.get("duration") or 0), "lines": res["lines"]})
+                "duration_ms": int(track.get("duration") or 0), "lines": send})
             if not started or started.get("state") == "done":
                 if started:
                     self.skip.add(feed.track_id)          # schon exakt – nichts zu tun
@@ -605,6 +653,26 @@ class LyricSync:
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Liedtext-Analyse konnte nicht starten")
             feed.state = "off"
+
+    def set_custom(self, uri: str, text: str) -> dict:
+        """Eigenen Liedtext hinterlegen; der Titel wird beim nächsten Abspielen (neu) analysiert."""
+        has = self.lyrics.set_custom(uri, text)
+        tid = SPOTIFY_TRACK.match(uri).group(1)
+        self.skip.discard(tid)
+        if tid in self.no_lyrics:
+            self.no_lyrics.discard(tid)
+            self._save_no_lyrics()
+        own = self.lyrics.custom(uri) if has else None
+        return {"uri": uri, "custom": has, "lines": len((own or {}).get("lines") or (own or {}).get("plain_lines") or []),
+                "timed": bool(own and own.get("lines"))}
+
+    def _save_no_lyrics(self) -> None:
+        if self.no_lyrics_file:
+            try:
+                with open(self.no_lyrics_file, "w", encoding="utf-8") as fh:
+                    json.dump(sorted(self.no_lyrics)[-20000:], fh)
+            except OSError:
+                pass
 
     def _remember_no_lyrics(self, track_id: str) -> None:
         if track_id in self.no_lyrics:
@@ -656,7 +724,9 @@ class LyricSync:
         out = {"uri": uri, "source": res.get("source"), "lines": [dict(l) for l in res["lines"]], "text": res["text"],
                "exact": False, "aligned": 0, "total": 0, "analysis": "off"}
         m = SPOTIFY_TRACK.match(uri or "")
-        if not (m and res["lines"] and self.aligner and self.aligner.url):
+        plain = res.get("plain_lines") or []
+        out["custom"] = res.get("source") == "custom"
+        if not (m and (res["lines"] or plain) and self.aligner and self.aligner.url):
             return out
         out["analysis"] = "unreachable" if not self.aligner.available else "pending"
         if not self.aligner.available:
@@ -664,6 +734,15 @@ class LyricSync:
         al = await self.aligner.call("GET", f"/tracks/{m.group(1)}", timeout=8)
         if not al:
             return out
+        if plain:   # eigener Text ohne Zeitstempel: Zeiten kommen erst aus der Analyse
+            al_lines = al.get("lines") or []
+            if [l.get("text") for l in al_lines] != plain:
+                return out
+            if any(l.get("t") is None for l in al_lines):
+                out["analysis"] = "running"             # Titel noch nicht ganz gehört / grob angelegt
+                return out
+            out["lines"] = [{"t": int(l["t"]), "text": l["text"]} for l in al_lines]
+            out["text"] = ""
         texts = [l["text"] for l in out["lines"]]
         if [l["text"] for l in al.get("lines", [])] != texts:
             return out                                  # anderer Liedtext als analysiert – nicht mischen

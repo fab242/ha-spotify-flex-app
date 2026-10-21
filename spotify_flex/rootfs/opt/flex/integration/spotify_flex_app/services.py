@@ -110,6 +110,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         body = {"context_uri": call.data["context_uri"], "dry_run": call.data.get("dry_run", False)}
         return await _call(hass, "POST", "/api/lyrics/play_pending", body) or {}
 
+    async def set_lyrics(call: ServiceCall) -> ServiceResponse:
+        """Eigenen Liedtext hinterlegen (leer = löschen); ohne uri für den laufenden Titel."""
+        body = {"text": call.data.get("text", "")}
+        if call.data.get("uri"):
+            body["uri"] = call.data["uri"]
+        return await _call(hass, "POST", "/api/lyrics/custom", body) or {}
+
     async def queue(call: ServiceCall) -> ServiceResponse:
         data = await _call(hass, "GET", "/api/queue") or {}
         cur = data.get("currently_playing")
@@ -216,6 +223,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, "lyrics_play_pending", lyrics_play_pending, vol.Schema({
         vol.Required("context_uri"): vol.All(cv.string, vol.Match(r"^spotify:(playlist|album):[A-Za-z0-9]+$")),
         vol.Optional("dry_run", default=False): cv.boolean,
+    }), supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, "set_lyrics", set_lyrics, vol.Schema({
+        vol.Optional("uri"): vol.All(cv.string, vol.Match(r"^spotify:track:[A-Za-z0-9]+$")),
+        vol.Optional("text", default=""): vol.All(cv.string, vol.Length(max=20000)),
     }), supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "browse", browse, vol.Schema({
         vol.Optional("node", default="root"): vol.All(cv.string, vol.Length(max=300)),

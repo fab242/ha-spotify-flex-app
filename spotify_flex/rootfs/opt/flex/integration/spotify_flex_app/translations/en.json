@@ -205,6 +205,20 @@
           "description": "Do not play, only return the count."
         }
       }
+    },
+    "set_lyrics": {
+      "name": "Set custom lyrics",
+      "description": "Stores your own lyrics for a track, e.g. when lrclib has none. Timestamps are not needed: the lyrics analysis places the text on the vocals the next time the track is played in full. Empty text removes the custom lyrics.",
+      "fields": {
+        "uri": {
+          "name": "Track",
+          "description": "spotify:track:… – empty = the current track."
+        },
+        "text": {
+          "name": "Lyrics",
+          "description": "One line per lyric line. Optionally with [mm:ss.xx] timestamps like an LRC file."
+        }
+      }
     }
   }
 }

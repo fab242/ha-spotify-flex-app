@@ -51,6 +51,16 @@ lyrics_play_pending:
       default: false
       selector:
         boolean:
+set_lyrics:
+  fields:
+    uri:
+      example: "spotify:track:4uLU6hMCjMI75M1A2tKUQC"
+      selector:
+        text:
+    text:
+      selector:
+        text:
+          multiline: true
 browse:
   fields:
     node:

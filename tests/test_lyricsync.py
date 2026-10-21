@@ -386,3 +386,23 @@ def test_finished_but_hardly_matched_is_not_exact_and_retimed_times_win():
         out = await sync.for_track(uri, "Lied", "Band", None, 200000)
         assert out["exact"] and out["retimed"] and [l["t"] for l in out["lines"]] == [61000, 64500]
     asyncio.run(run())
+
+
+def test_editing_custom_lyrics_stops_analysis_with_old_text(tmp_path):
+    async def run():
+        lyr = L.Lyrics(None, "t", custom_dir=str(tmp_path / "own"))
+        sync = L.LyricSync(None, lyr, FakeAligner(), Clock())
+        sync.set_custom("spotify:track:AAAAAAAAAAAAAAAAAAAAAA", "alt\nText")
+        sent = []
+        sync._post = lambda item: sent.append(item)
+        clock = Clock()
+        sync.status = clock
+        _pump(sync, clock, 0.3, 0)
+        await asyncio.sleep(0.15)
+        assert sync.feed.state == "active"
+        sync.set_custom("spotify:track:AAAAAAAAAAAAAAAAAAAAAA", "neu\nText")
+        n = len(sent)
+        _pump(sync, clock, 12, 20000)
+        assert sync.feed.state == "off" and len(sent) == n      # nichts mehr mit altem Text
+        assert lyr.custom("spotify:track:AAAAAAAAAAAAAAAAAAAAAA")["plain_lines"] == ["neu", "Text"]
+    asyncio.run(run())

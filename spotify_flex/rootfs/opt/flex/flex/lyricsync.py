@@ -668,6 +668,9 @@ class LyricSync:
         has = self.lyrics.set_custom(uri, text)
         tid = SPOTIFY_TRACK.match(uri).group(1)
         self.skip.discard(tid)
+        if self.feed and self.feed.track_id == tid and self.feed.state in ("active", "pending"):
+            self.feed.state = "off"          # laufende Analyse mit dem alten Text nicht weiterfüttern
+            self.feed.held.clear()
         if tid in self.no_lyrics:
             self.no_lyrics.discard(tid)
             self._save_no_lyrics()

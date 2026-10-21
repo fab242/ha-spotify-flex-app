@@ -224,3 +224,6 @@
 ## 1.16.0
 - Liedtext „exakt“ nur noch, wenn mindestens die Hälfte der Zeilen wirklich auf dem Gesang liegt. Sonst meldet die App `analysis: unsure`, die Kachel zeigt die Feinkorrektur, und „Noch nicht exakte abspielen“ nimmt den Titel wieder mit.
 - Hat der Analyse-Container (≥ 1.3.0) die lrclib-Zeiten verworfen (andere Fassung, z. B. Remix), nimmt die App seine Zeilenzeiten statt der von lrclib.
+
+## 1.16.1
+- Eigenen Liedtext geändert, während der Titel läuft: Die laufende Analyse mit dem alten Text wird abgebrochen; beim nächsten vollständigen Abspielen wird der neue Text angelegt.

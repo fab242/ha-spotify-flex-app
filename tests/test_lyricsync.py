@@ -334,7 +334,7 @@ def test_custom_lyrics_without_timestamps(tmp_path):
                                           timeout=timeout)
 
     async def run():
-        lyr = L.Lyrics(None, "t", str(tmp_path / "own"))
+        lyr = L.Lyrics(None, "t", custom_dir=str(tmp_path / "own"))
 
         async def none(*a):                     # lrclib kennt den Titel nicht
             return {"lines": [], "text": "", "source": None}

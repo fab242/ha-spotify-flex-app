@@ -101,6 +101,7 @@ class App:
                                                          custom_dir="/data/lyrics_custom"),
                                    AlignerClient(self.session, url, str(self.options.get("lyrics_aligner_token") or "")) if url else None,
                                    lambda: (self.status, self.status_at), no_lyrics_file="/data/lyrics_none_v2.json",
+                                   latency=self.latency_ms,
                                    playlists=PlaylistIndex(self.api.playlist_snapshots, self.api.playlist_track_ids,
                                                            "/data/lyrics_playlists.json")
                                    if self.options.get("lyrics_only_playlists", True) is not False else None)

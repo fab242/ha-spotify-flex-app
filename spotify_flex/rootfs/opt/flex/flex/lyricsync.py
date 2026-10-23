@@ -347,6 +347,8 @@ class TrackFeed:
         self.state = "pending"                         # pending (Liedtext/Start läuft) | active | off
         self.held: list[tuple[int, bytes]] = []        # Stücke, die vor dem Start ankamen
         self.sent_ms = 0.0
+        self.ahead_ms = 0.0                            # zuletzt: Pipe + Limiter + Block bis OwnTone liest
+        self.diag: deque[tuple[float, float, float]] = deque(maxlen=120)   # (Etikett−Spotify, Latenz, Vorlauf)
 
     @property
     def active(self) -> bool:
@@ -461,7 +463,10 @@ class LyricSync:
 
     def __init__(self, session: aiohttp.ClientSession, lyrics: Lyrics, aligner: AlignerClient | None,
                  status: Callable[[], tuple[dict | None, float]], tap_path: str = TAP_PATH,
-                 no_lyrics_file: str | None = None, playlists: PlaylistIndex | None = None) -> None:
+                 no_lyrics_file: str | None = None, playlists: PlaylistIndex | None = None,
+                 latency: Callable[[], float | None] | None = None) -> None:
+        self.latency = latency                          # gemessene Verzögerung Spotify-Position -> hörbar (ms)
+        self.diag: OrderedDict[str, dict] = OrderedDict()   # Zeitzuordnung je Titel (zur Fehlersuche)
         self.lyrics = lyrics
         self.playlists = playlists                    # gesetzt: nur Titel aus eigenen Playlists analysieren
         self.aligner = aligner
@@ -583,6 +588,7 @@ class LyricSync:
         end_ms = (index + frames) * 1000 / RATE
         ahead_ms = (queued_bytes / FRAME_BYTES + LA_FRAMES + frames) * 1000 / RATE
         diff = pos_now + ahead_ms - end_ms
+        feed.ahead_ms = ahead_ms
         if feed.diffs and abs(diff - statistics.median(feed.diffs)) > SEEK_JUMP_MS:
             self._flush(feed)                           # gespult: neuer Abschnitt
             feed.diffs.clear()
@@ -596,6 +602,28 @@ class LyricSync:
         if len(feed.buf) >= CHUNK_SECONDS * RATE * FRAME_BYTES:
             self._flush(feed)
 
+    def _note_mapping(self, feed: TrackFeed, label_end_ms: float) -> None:
+        """Festhalten, wie das gerade abgezweigte Audio zugeordnet wurde – im Vergleich zur Spotify-Position und
+        zur hörbaren Position, nach der die Kachel läuft (Spotify − Latenz)."""
+        _, pos_now = self._now_position()
+        if pos_now is None:
+            return
+        lat = self.latency() if self.latency else None
+        feed.diag.append((label_end_ms - pos_now, lat if lat is not None else float("nan"), feed.ahead_ms))
+        vs_spot = statistics.median(d[0] for d in feed.diag)
+        lats = [d[1] for d in feed.diag if d[1] == d[1]]
+        lat_med = statistics.median(lats) if lats else None
+        self.diag[feed.track_id] = {
+            "label_vs_spotify_ms": round(vs_spot),
+            "latency_ms": round(lat_med) if lat_med is not None else None,
+            "label_vs_heard_ms": round(vs_spot + lat_med) if lat_med is not None else None,
+            "ahead_ms": round(statistics.median(d[2] for d in feed.diag)),
+            "samples": len(feed.diag), "at": int(time.time()),
+        }
+        self.diag.move_to_end(feed.track_id)
+        while len(self.diag) > 30:
+            self.diag.popitem(last=False)
+
     def _flush(self, feed: TrackFeed) -> None:
         if not feed.buf or feed.buf_pos is None or len(feed.diffs) < 20:
             feed.buf.clear()
@@ -603,6 +631,7 @@ class LyricSync:
             return
         offset = statistics.median(feed.diffs)
         pos_ms = int(round(feed.buf_pos * 1000 / RATE + offset))
+        self._note_mapping(feed, pos_ms + len(feed.buf) / FRAME_BYTES * 1000 / RATE)
         data, feed.buf = bytes(feed.buf), bytearray()
         feed.buf_pos = None
         if pos_ms < -500:
@@ -728,7 +757,10 @@ class LyricSync:
                 "playlists": self.playlists.state() if self.playlists else None}
 
     async def track_detail(self, track_id: str) -> dict | None:
-        return await self.aligner.call("GET", f"/tracks/{track_id}", timeout=10) if self.aligner else None
+        res = await self.aligner.call("GET", f"/tracks/{track_id}", timeout=10) if self.aligner else None
+        if track_id in self.diag:
+            res = dict(res or {}, app_mapping=self.diag[track_id])
+        return res
 
     # ------------------------------------------------------------- für die Kachel
     async def for_track(self, uri: str, title: str, artist: str, album: str | None, duration_ms: int | None) -> dict:

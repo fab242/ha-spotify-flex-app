@@ -406,3 +406,20 @@ def test_editing_custom_lyrics_stops_analysis_with_old_text(tmp_path):
         assert sync.feed.state == "off" and len(sent) == n      # nichts mehr mit altem Text
         assert lyr.custom("spotify:track:AAAAAAAAAAAAAAAAAAAAAA")["plain_lines"] == ["neu", "Text"]
     asyncio.run(run())
+
+
+def test_mapping_diagnostics_are_recorded():
+    async def run():
+        clock = Clock(pos=0.0)
+        sync = L.LyricSync(None, FakeLyrics(LINES), FakeAligner(), clock, latency=lambda: 4500.0)
+        sync._post = lambda item: None
+        idx = _pump(sync, clock, 0.5, start_index=0)
+        await _wait(clock, 0.15)
+        _pump(sync, clock, 25.0, start_index=idx, queued=4 * 16000)
+        d = sync.diag["AAAAAAAAAAAAAAAAAAAAAA"]
+        assert d["latency_ms"] == 4500 and d["samples"] >= 2
+        assert abs(d["label_vs_spotify_ms"] - d["ahead_ms"]) <= 40        # Etikett = Spotify-Position + Vorlauf
+        assert d["label_vs_heard_ms"] == d["label_vs_spotify_ms"] + 4500
+        detail = await sync.track_detail("AAAAAAAAAAAAAAAAAAAAAA")
+        assert detail["app_mapping"] == d
+    asyncio.run(run())

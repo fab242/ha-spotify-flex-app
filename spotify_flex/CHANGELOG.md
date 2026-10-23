@@ -227,3 +227,6 @@
 
 ## 1.16.1
 - Eigenen Liedtext geändert, während der Titel läuft: Die laufende Analyse mit dem alten Text wird abgebrochen; beim nächsten vollständigen Abspielen wird der neue Text angelegt.
+
+## 1.17.0
+- Fehlersuche Liedtext-Analyse: Die App hält je Titel fest, wie das abgezweigte Audio zeitlich zugeordnet wurde (im Vergleich zur Spotify-Position und zur hörbaren Position). Abrufbar unter `/api/lyrics/track/<id>` als `app_mapping`.

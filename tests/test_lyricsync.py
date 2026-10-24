@@ -72,13 +72,14 @@ async def _wait(clock, seconds):
     clock.t0 += time.time() - t
 
 
-def _pump(sync, clock, seconds, start_index, frames=1020, queued=0):
+def _pump(sync, clock, seconds, start_index, frames=1020, queued=0, capture_age_ms=None):
     """Abzweig-Nachrichten im Takt der Echtzeit (beschleunigt: Uhr wird mitgeschoben)."""
     idx = start_index
     n = int(seconds * RATE / frames)
     for _ in range(n):
         clock.t0 -= frames / RATE      # Wanduhr „läuft“ um die Nachrichtendauer weiter
-        sync.on_audio(idx, b"\0" * frames * 4, queued)
+        captured = time.monotonic_ns() - round(capture_age_ms * 1_000_000) if capture_age_ms is not None else None
+        sync.on_audio(idx, b"\0" * frames * 4, queued, captured)
         idx += frames
     return idx
 
@@ -422,4 +423,59 @@ def test_mapping_diagnostics_are_recorded():
         assert d["label_vs_heard_ms"] == d["label_vs_spotify_ms"] + 4500
         detail = await sync.track_detail("AAAAAAAAAAAAAAAAAAAAAA")
         assert detail["app_mapping"] == d
+    asyncio.run(run())
+
+
+
+def test_fxt3_capture_time_removes_five_second_fifo_delay():
+    """Old PCM must not inherit the Spotify position at the much later FIFO read."""
+    async def run():
+        clock = Clock(pos=5000.0)  # Spotify has advanced while 5s of PCM waited
+        sync = L.LyricSync(None, FakeLyrics(LINES), FakeAligner(), clock, latency=lambda: 4500.0)
+        sent = []
+        sync._post = lambda item: sent.append(item)
+        idx = _pump(sync, clock, 0.5, 0, capture_age_ms=5000)
+        await _wait(clock, 0.15)
+        _pump(sync, clock, 22, idx, capture_age_ms=5000)
+        audio = [item for item in sent if item[0] == "audio"]
+        assert len(audio) >= 2
+        ahead = (L.LA_FRAMES + 1020) * 1000 / RATE
+        assert abs(audio[0][2][0] - ahead) < 70, audio[0][2][0]
+        assert abs(audio[1][2][0] - 10000 - ahead) < 100, audio[1][2][0]
+        assert sync.diag[clock.uri.removeprefix("spotify:track:")]["mapping_revision"] == 1
+        assert 4950 <= sync.diag["AAAAAAAAAAAAAAAAAAAAAA"]["tap_age_ms"] <= 5150
+        assert abs(sync.diag["AAAAAAAAAAAAAAAAAAAAAA"]["label_vs_spotify_ms"] - ahead) < 120
+    asyncio.run(run())
+
+
+def test_fxt3_time_boundary_drops_old_buffered_samples():
+    """After a seek or track switch, blocks captured before the event are ignored."""
+    async def run():
+        clock = Clock(pos=5000.0)
+        sync = L.LyricSync(None, FakeLyrics(LINES), FakeAligner(), clock)
+        sync.mark_transport_change()
+        sync.on_audio(0, b"\0" * 4000, captured_ns=time.monotonic_ns() - 5_000_000_000)
+        assert sync.feed is None
+        sync.on_audio(0, b"\0" * 4000, captured_ns=time.monotonic_ns())
+        assert sync.feed is not None and sync.feed.mapping_revision == 1
+        await asyncio.sleep(0.1)
+    asyncio.run(run())
+
+
+def test_reads_fxt3_fifo_messages_with_capture_timestamp(tmp_path):
+    async def run():
+        path = str(tmp_path / "tap3.raw")
+        got = []
+        sync = L.LyricSync(None, FakeLyrics(LINES), FakeAligner(), Clock(), tap_path=path)
+        sync.on_audio = lambda idx, pcm, queued=0, captured_ns=None: got.append((idx, len(pcm), captured_ns))
+        task = asyncio.ensure_future(sync._read_tap())
+        await asyncio.sleep(0.2)
+        fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+        stamp = time.monotonic_ns()
+        packet = struct.pack("<4sIQIQ", b"FXT3", 500, 12345, 0, stamp) + b"\1" * 2000
+        os.write(fd, packet)
+        os.close(fd)
+        await asyncio.sleep(0.15)
+        task.cancel()
+        assert got == [(12345, 2000, stamp)], got
     asyncio.run(run())

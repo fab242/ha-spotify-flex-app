@@ -30,7 +30,9 @@ TAP_PATH = "/run/flex/tap.raw"
 NO_LYRICS_FILE = "/data/lyrics_none_v2.json"   # Titel ohne synchronen Liedtext (für „noch nicht exakt“)
 RATE = 44100
 FRAME_BYTES = 4
-HEADER = struct.Struct("<4sIQI")   # "FXT2", Frames, Frame-Zähler, Bytes in der Pipe zu OwnTone
+HEADER = struct.Struct("<4sIQI")   # FXT2: Frames, Frame-Zähler, Bytes in der Pipe zu OwnTone
+HEADER3_TIME = struct.Struct("<Q")  # FXT3: zusätzliche CLOCK_MONOTONIC-Nanosekunden am PCM-Abzweig
+MAX_TAP_AGE_MS = 30_000          # extrem verspätete FIFO-Nachrichten nicht falsch zuordnen
 LA_FRAMES = 256                       # Verzögerung des Limiters in flex-eq
 CHUNK_SECONDS = 10.0
 LRCLIB = "https://lrclib.net/api"
@@ -348,7 +350,10 @@ class TrackFeed:
         self.held: list[tuple[int, bytes]] = []        # Stücke, die vor dem Start ankamen
         self.sent_ms = 0.0
         self.ahead_ms = 0.0                            # zuletzt: Pipe + Limiter + Block bis OwnTone liest
-        self.diag: deque[tuple[float, float, float]] = deque(maxlen=120)   # (Etikett−Spotify, Latenz, Vorlauf)
+        self.diag: deque[tuple[float, float, float, float]] = deque(maxlen=120)  # (Etikett−Spotify, Latenz, Vorlauf, FIFO-Alter)
+        self.capture_ns: int | None = None             # Aufnahmezeit des jüngsten PCM-Blocks
+        self.tap_age_ms = 0.0
+        self.mapping_revision = 0                      # FXT3-Zeitbasis, 0 = altes FXT2
 
     @property
     def active(self) -> bool:
@@ -467,6 +472,7 @@ class LyricSync:
                  latency: Callable[[], float | None] | None = None) -> None:
         self.latency = latency                          # gemessene Verzögerung Spotify-Position -> hörbar (ms)
         self.diag: OrderedDict[str, dict] = OrderedDict()   # Zeitzuordnung je Titel (zur Fehlersuche)
+        self._time_discontinuity_ns = 0                 # Seek/Titelwechsel: alte FIFO-Blöcke verwerfen
         self.lyrics = lyrics
         self.playlists = playlists                    # gesetzt: nur Titel aus eigenen Playlists analysieren
         self.aligner = aligner
@@ -547,10 +553,15 @@ class LyricSync:
                     while True:
                         head = await reader.readexactly(HEADER.size)
                         magic, frames, index, queued = HEADER.unpack(head)
-                        if magic != b"FXT2" or frames > 4096:
+                        if magic not in (b"FXT2", b"FXT3") or frames > 4096:
                             raise ValueError("Abzweig: Datenstrom aus dem Tritt")
+                        captured_ns = (HEADER3_TIME.unpack(await reader.readexactly(HEADER3_TIME.size))[0]
+                                       if magic == b"FXT3" else None)
                         pcm = await reader.readexactly(frames * FRAME_BYTES)
-                        self.on_audio(index, pcm, queued)
+                        if captured_ns is None:
+                            self.on_audio(index, pcm, queued)  # bestehende FXT2-Nachrichten bleiben lesbar
+                        else:
+                            self.on_audio(index, pcm, queued, captured_ns)
                 finally:
                     transport.close()
             except asyncio.CancelledError:
@@ -560,7 +571,11 @@ class LyricSync:
                 await asyncio.sleep(1)
 
     # ------------------------------------------------------------- Zuordnung
-    def _now_position(self) -> tuple[str | None, float | None]:
+    def mark_transport_change(self) -> None:
+        """Bei Seek/Titelwechsel keine davor aufgenommenen FIFO-Blöcke dem neuen Abschnitt zuweisen."""
+        self._time_discontinuity_ns = time.monotonic_ns()
+
+    def _now_position(self, captured_ns: int | None = None) -> tuple[str | None, float | None]:
         st, at = self.status()
         if not st or st.get("paused") or st.get("stopped"):
             return None, None
@@ -568,13 +583,23 @@ class LyricSync:
         uri, pos = track.get("uri"), track.get("position")
         if not uri or pos is None or not at:
             return uri, None
-        return uri, pos + (time.time() - at) * 1000
+        # Spotify-Status ist die aktuelle Uhr, das PCM kann bereits Sekunden in der FIFO warten.
+        # C und Python verwenden dieselbe CLOCK_MONOTONIC-Uhr des HA-Containers.
+        age_ms = (time.monotonic_ns() - captured_ns) / 1_000_000 if captured_ns is not None else 0.0
+        if age_ms < -100 or age_ms > MAX_TAP_AGE_MS:
+            return uri, None
+        return uri, pos + (time.time() - at) * 1000 - age_ms
 
-    def on_audio(self, index: int, pcm: bytes, queued_bytes: int = 0) -> None:
-        """Ein Block vom Abzweig. Position = Spotify-Position in dem Moment, in dem OwnTone diesen Block
-        liest – dieselbe Uhr, nach der die Kachel läuft (OwnTone-Fortschritt per Metadaten). OwnTone liest
-        ihn erst, nachdem die Pipe (queued_bytes) und die Limiter-Verzögerung abgespielt sind."""
-        uri, pos_now = self._now_position()
+    def on_audio(self, index: int, pcm: bytes, queued_bytes: int = 0,
+                 captured_ns: int | None = None) -> None:
+        """PCM beim Abzweigen zeitlich zuordnen, nicht beim späteren Lesen der Tap-FIFO.
+
+        Der OwnTone-Pipe-/Limiter-Vorlauf wird weiterhin zur Positionsberechnung addiert.
+        FXT2 ohne Zeitstempel nutzt aus Kompatibilitätsgründen den bisherigen Lesezeitpunkt.
+        """
+        if captured_ns is not None and captured_ns <= self._time_discontinuity_ns:
+            return  # alter Block vor Seek/Titelwechsel; nicht dem aktuellen Abschnitt zuordnen
+        uri, pos_now = self._now_position(captured_ns)
         m = SPOTIFY_TRACK.match(uri or "")
         if not m or pos_now is None:
             return
@@ -596,6 +621,10 @@ class LyricSync:
             self._flush(feed)                           # Lücke im Abzweig
         feed.diffs.append(diff)
         feed.next_frame = index + frames
+        feed.capture_ns = captured_ns
+        feed.tap_age_ms = max(0.0, (time.monotonic_ns() - captured_ns) / 1_000_000) if captured_ns else 0.0
+        if captured_ns is not None:
+            feed.mapping_revision = 1
         if not feed.buf:
             feed.buf_pos = index
         feed.buf.extend(pcm)
@@ -605,11 +634,12 @@ class LyricSync:
     def _note_mapping(self, feed: TrackFeed, label_end_ms: float) -> None:
         """Festhalten, wie das gerade abgezweigte Audio zugeordnet wurde – im Vergleich zur Spotify-Position und
         zur hörbaren Position, nach der die Kachel läuft (Spotify − Latenz)."""
-        _, pos_now = self._now_position()
+        _, pos_now = self._now_position(feed.capture_ns)
         if pos_now is None:
             return
         lat = self.latency() if self.latency else None
-        feed.diag.append((label_end_ms - pos_now, lat if lat is not None else float("nan"), feed.ahead_ms))
+        feed.diag.append((label_end_ms - pos_now, lat if lat is not None else float("nan"),
+                          feed.ahead_ms, feed.tap_age_ms))
         vs_spot = statistics.median(d[0] for d in feed.diag)
         lats = [d[1] for d in feed.diag if d[1] == d[1]]
         lat_med = statistics.median(lats) if lats else None
@@ -618,6 +648,8 @@ class LyricSync:
             "latency_ms": round(lat_med) if lat_med is not None else None,
             "label_vs_heard_ms": round(vs_spot + lat_med) if lat_med is not None else None,
             "ahead_ms": round(statistics.median(d[2] for d in feed.diag)),
+            "tap_age_ms": round(statistics.median(d[3] for d in feed.diag)),
+            "mapping_revision": feed.mapping_revision,
             "samples": len(feed.diag), "at": int(time.time()),
         }
         self.diag.move_to_end(feed.track_id)
@@ -675,7 +707,8 @@ class LyricSync:
                 feed.state = "off"
                 return
             started = await self.aligner.call("POST", f"/tracks/{feed.track_id}/start", json_body={
-                "duration_ms": int(track.get("duration") or 0), "lines": send})
+                "duration_ms": int(track.get("duration") or 0), "lines": send,
+                "mapping_revision": feed.mapping_revision})
             if not started or started.get("state") == "done":
                 if started:
                     self.skip.add(feed.track_id)          # schon exakt – nichts zu tun

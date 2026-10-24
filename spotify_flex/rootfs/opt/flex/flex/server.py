@@ -283,6 +283,8 @@ class App:
 
     async def on_event(self, event: dict) -> None:
         kind = event.get("type")
+        if kind in ("metadata", "playing", "seek", "will_play", "stopped", "not_playing") and getattr(self, "lyricsync", None):
+            self.lyricsync.mark_transport_change()  # alte PCM-Tap-Pufferdaten nicht nach Seek/Titelwechsel verwenden
         if kind in ("metadata", "playing", "seek", "will_play", "active") and self.sync_wake:
             self.sync_wake.set()
         if kind in ("metadata", "playing", "paused", "stopped", "not_playing", "seek", "volume",

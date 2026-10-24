@@ -1,0 +1,29 @@
+name: Lyrics sync regression tests
+
+on:
+  pull_request:
+    paths:
+      - "spotify_flex/eq/flexeq.c"
+      - "spotify_flex/rootfs/opt/flex/flex/lyricsync.py"
+      - "spotify_flex/rootfs/opt/flex/flex/server.py"
+      - "tests/test_lyricsync.py"
+      - "tests/test_audio_sync.py"
+      - ".github/workflows/lyrics-sync-pr.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest aiohttp
+      - name: Test PCM timestamp mapping and audible position
+        run: python -m pytest -q tests/test_lyricsync.py tests/test_audio_sync.py
+      - name: Compile PCM tap producer
+        run: cc -std=c11 -Wall -Wextra -o /tmp/flex-eq spotify_flex/eq/flexeq.c -lm

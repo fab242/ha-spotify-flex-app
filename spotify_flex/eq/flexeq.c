@@ -210,11 +210,12 @@ static int open_out(const char *path) {
 
 /* ---- Abzweig für die Liedtext-Analyse (optional, 4. Argument) ------------------------------
  * Rohes PCM vor dem Equalizer, als Nachrichten <= PIPE_BUF (atomar): "FXT2", uint32 Frames,
- * uint64 fortlaufender Frame-Zähler, uint32 Bytes, die beim Lesen dieses Blocks noch in der Pipe zu
- * OwnTone warteten (so weit liegt der Block hinter dem, was OwnTone gerade liest), dann die Samples.
+ * uint64 fortlaufender Frame-Zähler, uint32 Bytes in der Pipe zu OwnTone, dann uint64
+ * CLOCK_MONOTONIC-Nanosekunden beim Abzweigen und die Samples. Der Zeitstempel verhindert,
+ * dass Python bei voller Tap-FIFO alte Samples mit der aktuellen Spotify-Position beschriftet.
  * Nicht-blockierend: liest niemand mit oder ist die Pipe voll, werden nur Analysedaten verworfen –
  * die Wiedergabe stockt nie. */
-#define TAP_HEAD 20
+#define TAP_HEAD 28
 #define TAP_MAX_FRAMES ((4096 - TAP_HEAD) / (CH * 2))
 static const char *tap_path;
 static int tap_fd = -1;
@@ -223,6 +224,10 @@ static unsigned long long tap_frames;   /* Frames seit Start von flex-eq (auch o
 
 static void tap(const short *pcm, size_t frames, unsigned int queued) {
     if (!tap_path) return;
+    struct timespec stamped;
+    clock_gettime(CLOCK_MONOTONIC, &stamped);
+    unsigned long long captured_ns = (unsigned long long)stamped.tv_sec * 1000000000ULL
+                                   + (unsigned long long)stamped.tv_nsec;
     if (tap_fd < 0) {
         double t = now();
         if (t >= tap_retry) {
@@ -239,10 +244,11 @@ static void tap(const short *pcm, size_t frames, unsigned int queued) {
             static char msg[4096];
             unsigned int nf = (unsigned int)n;
             unsigned long long idx = tap_frames + done;
-            memcpy(msg, "FXT2", 4);
+            memcpy(msg, "FXT3", 4);
             memcpy(msg + 4, &nf, 4);
             memcpy(msg + 8, &idx, 8);
             memcpy(msg + 16, &queued, 4);
+            memcpy(msg + 20, &captured_ns, 8);
             memcpy(msg + TAP_HEAD, pcm + done * CH, n * CH * 2);
             ssize_t w = write(tap_fd, msg, TAP_HEAD + n * CH * 2);
             if (w < 0 && errno != EAGAIN && errno != EINTR) { close(tap_fd); tap_fd = -1; }

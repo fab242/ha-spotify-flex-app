@@ -13,6 +13,6 @@
 
 
 ## Zusätzliche Liedtextquellen – PR #5
-- [ ] PR https://github.com/fab242/ha-spotify-flex-app/pull/5 reviewen und CI-Ergebnisse prüfen.
+- [ ] PR https://github.com/fab242/ha-spotify-flex-app/pull/5 reviewen (CI-Run 40329229386 erfolgreich).
 - [ ] Optional manuell Titel aus EBM/Darkwave/Synthpop testen: korrekte Fassung, Herkunft, synchronisierte Zeilen und bei fehlendem Treffer Fallback.
 - [ ] Erst nach gesonderter Merge-Freigabe Version 1.17.3 in Home Assistant bereitstellen.

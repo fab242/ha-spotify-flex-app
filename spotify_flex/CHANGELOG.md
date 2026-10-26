@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.17.2
+
+- Manuell eingegebene Liedtexte ohne Zeitstempel bleiben während der Grobausrichtung als Klartext sichtbar; erst eine abgeschlossene, ausreichend sichere Analyse aktiviert Karaoke-Zeitmarken.
+- Unzuverlässige fertige Analysen werden nicht mehr als schnell durchlaufende, künstlich getaktete Liedzeilen dargestellt.
+
 ## 1.0.0
 - Erste Version: go-librespot-Empfänger (Geräte-Code-Login), OwnTone-AirPlay-Ausgabe, Oberfläche mit Bibliothek, Playlists, Suche, Warteschlange, Lautsprechern und API-Konsole.
 

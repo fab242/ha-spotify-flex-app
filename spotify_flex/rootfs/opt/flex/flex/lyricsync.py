@@ -815,9 +815,17 @@ class LyricSync:
             al_lines = al.get("lines") or []
             if [l.get("text") for l in al_lines] != plain:
                 return out
-            if any(l.get("t") is None for l in al_lines):
-                out["analysis"] = "running"             # Titel noch nicht ganz gehört / grob angelegt
-                return out
+            # Grobzeiten eines ungetakteten Textes sind nur eine Suchhilfe für den Aligner.
+            # Sie sind selbst nach "rough=done" nicht verifiziert und dürfen keinen
+            # Karaoke-Punkt antreiben. Erst nach vollständig geprüften Wortzeiten anzeigen.
+            verified = exact_enough(al) and all(
+                l.get("state") == "done" and l.get("words") and l.get("t") is not None
+                for l in al_lines
+            )
+            if not verified:
+                out.update(aligned=al.get("aligned", 0), total=al.get("total", 0),
+                           analysis="unsure" if al.get("complete") else "running")
+                return out                       # bis dahin: nur der originale ungetaktete Text
             out["lines"] = [{"t": int(l["t"]), "text": l["text"]} for l in al_lines]
             out["text"] = ""
         texts = [l["text"] for l in out["lines"]]

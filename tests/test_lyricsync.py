@@ -365,7 +365,7 @@ def test_custom_lyrics_without_timestamps(tmp_path):
                                {"t": 15000, "text": "zweite Zeile", "state": "failed", "words": None}]}
         out = await sync.for_track(uri, "Lied", "Band", None, 200000)
         assert not out["exact"] and out["analysis"] == "unsure"
-        assert out["text"] == "Erste Zeile\\nzweite Zeile" and out["lines"] == []
+        assert out["text"] == "Erste Zeile\nzweite Zeile" and out["lines"] == []
         al.result["aligned"] = 2
         al.result["lines"][1]["state"] = "done"
         al.result["lines"][1]["words"] = [{"w": "zweite", "s": 15000, "e": 15200},
@@ -386,7 +386,7 @@ def test_custom_unfinished_compressed_rough_times_do_not_animate(tmp_path):
     async def run():
         lyr = L.Lyrics(None, "t", custom_dir=str(tmp_path / "own"))
         sync = L.LyricSync(None, lyr, FakeAligner(), Clock())
-        sync.set_custom(uri, "\\n".join(f"Line {i} with words" for i in range(80)))
+        sync.set_custom(uri, "\n".join(f"Line {i} with words" for i in range(80)))
         plain = lyr.custom(uri)["plain_lines"]
         sync.aligner.result = {
             "untimed": True, "rough": "done", "complete": False, "aligned": 0, "total": 80,
@@ -395,7 +395,7 @@ def test_custom_unfinished_compressed_rough_times_do_not_animate(tmp_path):
         }
         out = await sync.for_track(uri, "Test", "Band", None, 231000)
         assert out["analysis"] == "running" and not out["exact"]
-        assert out["text"] == "\\n".join(plain) and not out["lines"]
+        assert out["text"] == "\n".join(plain) and not out["lines"]
         sync.aligner.result["complete"] = True
         out = await sync.for_track(uri, "Test", "Band", None, 231000)
         assert out["analysis"] == "unsure" and not out["lines"]
@@ -406,7 +406,7 @@ def test_custom_unfinished_compressed_rough_times_do_not_animate(tmp_path):
             l["state"] = "done"
             l["words"] = [{"w": "Line", "s": l["t"], "e": l["t"] + 120}]
         out = await sync.for_track(uri, "Test", "Band", None, 231000)
-        assert out["analysis"] == "unsure" and out["text"] == "\\n".join(plain) and not out["lines"]
+        assert out["analysis"] == "unsure" and out["text"] == "\n".join(plain) and not out["lines"]
 
     asyncio.run(run())
 

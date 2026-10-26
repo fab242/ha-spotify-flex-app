@@ -815,8 +815,10 @@ class LyricSync:
             al_lines = al.get("lines") or []
             if [l.get("text") for l in al_lines] != plain:
                 return out
-            if any(l.get("t") is None for l in al_lines):
-                out["analysis"] = "running"             # Titel noch nicht ganz gehört / grob angelegt
+            # Grob geschätzte Zeitmarken sind keine Karaoke-Zeiten: erst nach
+            # abgeschlossener, ausreichend sicherer Analyse die Timings freigeben.
+            if not exact_enough(al) or any(l.get("t") is None for l in al_lines):
+                out["analysis"] = "unsure" if al.get("complete") else "running"
                 return out
             out["lines"] = [{"t": int(l["t"]), "text": l["text"]} for l in al_lines]
             out["text"] = ""

@@ -74,7 +74,9 @@ data:
   wait: true                   # erst zurück, wenn alles gespielt ist
 ```
 
-Liedtexte kommen von lrclib.net, als Ausweichquelle von Netease Cloud Music (Option *Weitere Liedtext-Quellen*, Standard an). Dorthin werden Titel, Künstler, Album und Dauer gesendet. Synchrone Texte haben Vorrang vor reinem Klartext, egal aus welcher Quelle; Titel ohne Treffer werden 6 Stunden lang nicht erneut gesucht. Die Verzögerung zwischen Spotify und dem Lautsprecher misst die App laufend selbst (Attribut `audio_latency_ms` am Player).
+Liedtexte werden zuerst aus eigenen Einträgen und anschließend über [LRCLIB](https://lrclib.net) geladen. Wenn *Weitere Liedtext-Quellen* eingeschaltet ist (Standard), sucht die App bei fehlenden synchronen Zeilen weiter über **Netease Cloud Music**, [Better Lyrics](https://docs.betterlyrics.org/) (**TTML**, **QQ Music**, **KuGou Music**) und [SyncLRC](https://synclrc.dev/). Synchrone Texte haben Vorrang vor Klartext; bereits gefundene Texte bleiben bevorzugt, wenn weitere Anbieter nur Klartext haben. Die externe Suche erfolgt ausschließlich aus der App, nicht aus dem Aligner oder der Player-Kachel.
+
+An die Anbieter gehen Titel, Künstler und ggf. Album/Dauer, **keine Spotify-Tokens**. Better Lyrics kann TTML bei Cache-Misses ohne API-Key mit HTTP 401 verweigern; QQ und KuGou benötigen für den dokumentierten Endpunkt keinen API-Key. SyncLRC hat ein Limit von 30 Anfragen/Minute, zusätzlich schützen Timeouts und Backoff bei HTTP 429. Alternative, EBM, Darkwave, Industrial und Synthpop sind keine eigenen Datenbanken; die Trefferquote hängt von den jeweiligen Katalogen ab. Für Remixe werden Metadaten und Länge geprüft, damit bei Unstimmigkeiten kein falscher Treffer übernommen wird. Ein Lied ohne Treffer wird 6 Stunden zwischengespeichert. Die Verzögerung zwischen Spotify und Lautsprecher misst die App selbst (Attribut `audio_latency_ms` am Player).
 
 ## Voraussetzungen und Grenzen
 

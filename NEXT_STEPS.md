@@ -10,3 +10,9 @@
 - [ ] PR `fix/untimed-lyrics-timing-guard-20261026` prüfen und Tests/CI bestätigen.
 - [ ] Nach separater Merge-Freigabe Spotify Flex 1.17.2 in Home Assistant aktualisieren (Aligner 1.4.3 zuerst auf Unraid).
 - [ ] Manuellen Text während Grobanalyse als Klartext und nach gutem Abschluss als getakteten Text prüfen.
+
+
+## Zusätzliche Liedtextquellen – PR #5
+- [ ] PR https://github.com/fab242/ha-spotify-flex-app/pull/5 reviewen und CI-Ergebnisse prüfen.
+- [ ] Optional manuell Titel aus EBM/Darkwave/Synthpop testen: korrekte Fassung, Herkunft, synchronisierte Zeilen und bei fehlendem Treffer Fallback.
+- [ ] Erst nach gesonderter Merge-Freigabe Version 1.17.3 in Home Assistant bereitstellen.

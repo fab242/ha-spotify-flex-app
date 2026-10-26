@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.17.3
+
+- Zusätzliche automatische Liedtext-Fallbacks: Better Lyrics (TTML, QQ, KuGou) und SyncLRC, insbesondere für Titel ohne Treffer in LRCLIB/Netease.
+- Korrekte Priorität eigener und synchronisierter Texte; keine Änderungen an der lokalen Wortanalyse.
+- Dokumentierte API-Endpunkte mit kurzen Timeouts, Schutz vor 429/401, SyncLRC-Anfragelimit und vorsichtigem Metadaten-/Dauerabgleich.
+- Ohne API-Key ist Better-Lyrics-TTML bei nicht gecachten Titeln eventuell nicht verfügbar.
+
 ## 1.17.2
 
 - Manuell eingegebene Liedtexte ohne Zeitstempel bleiben während der Grobausrichtung als Klartext sichtbar; erst eine abgeschlossene, ausreichend sichere Analyse aktiviert Karaoke-Zeitmarken.

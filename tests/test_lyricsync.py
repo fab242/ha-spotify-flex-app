@@ -371,6 +371,40 @@ def test_custom_lyrics_without_timestamps(tmp_path):
     asyncio.run(run())
 
 
+
+def test_custom_lyrics_do_not_expose_rough_times_before_success(tmp_path):
+    """Auch nach der groben Anlage bleiben manuelle Lyrics bis zur sicheren Fertigstellung Klartext."""
+    async def run():
+        uri = "spotify:track:AAAAAAAAAAAAAAAAAAAAAA"
+        lyr = L.Lyrics(None, "t", custom_dir=str(tmp_path / "own"))
+        lyr.set_custom(uri, "First little line\nAnother little line")
+        al = FakeAligner()
+        sync = L.LyricSync(None, lyr, al, Clock())
+        al.result = {"untimed": True, "rough": "done", "complete": False, "aligned": 0, "total": 2,
+                     "lines": [{"t": 1000, "text": "First little line", "state": "open"},
+                               {"t": 1500, "text": "Another little line", "state": "open"}]}
+
+        out = await sync.for_track(uri, "Lied", "Band", None, 200000)
+        assert out["custom"] and out["analysis"] == "running"
+        assert out["text"] == "First little line\nAnother little line" and out["lines"] == []
+        al.result["aligned"] = 2                 # selbst Teilerfolg reicht vor Abschluss nicht
+        assert not (await sync.for_track(uri, "Lied", "Band", None, 200000))["lines"]
+        al.result["complete"] = True
+        al.result["aligned"] = 0                 # fertiger, aber unzuverlässiger Durchlauf
+        out = await sync.for_track(uri, "Lied", "Band", None, 200000)
+        assert out["analysis"] == "unsure" and not out["lines"]
+        al.result["aligned"] = 2
+        al.result["lines"][0]["words"] = [{"w": "First", "s": 9000, "e": 9300}]
+        al.result["lines"][1]["words"] = [{"w": "Another", "s": 15000, "e": 15400}]
+        al.result["lines"][0]["t"] = 9000
+        al.result["lines"][1]["t"] = 15000
+        out = await sync.for_track(uri, "Lied", "Band", None, 200000)
+        assert out["analysis"] == "done" and out["exact"]
+        assert [line["t"] for line in out["lines"]] == [9000, 15000]
+
+    asyncio.run(run())
+
+
 def test_finished_but_hardly_matched_is_not_exact_and_retimed_times_win():
     uri = "spotify:track:AAAAAAAAAAAAAAAAAAAAAA"
 

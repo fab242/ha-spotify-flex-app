@@ -358,16 +358,56 @@ def test_custom_lyrics_without_timestamps(tmp_path):
         assert out["custom"] and out["text"] == "Erste Zeile\nzweite Zeile" and not out["lines"]
         al.result = {"lines": [{"t": None, "text": "Erste Zeile"}, {"t": None, "text": "zweite Zeile"}]}
         assert (await sync.for_track(uri, "Lied", "Band", None, 200000))["analysis"] == "running"
-        al.result = {"complete": True, "aligned": 2, "total": 2,
-                     "lines": [{"t": 9100, "text": "Erste Zeile", "words": [{"w": "Erste", "s": 9100, "e": 9400},
-                                                                            {"w": "Zeile", "s": 9500, "e": 9900}]},
-                               {"t": 15000, "text": "zweite Zeile", "words": None}]}
+        al.result = {"complete": True, "aligned": 1, "total": 2, "rough": "done", "untimed": True,
+                     "lines": [{"t": 9100, "text": "Erste Zeile", "state": "done",
+                                "words": [{"w": "Erste", "s": 9100, "e": 9400},
+                                          {"w": "Zeile", "s": 9500, "e": 9900}]},
+                               {"t": 15000, "text": "zweite Zeile", "state": "failed", "words": None}]}
+        out = await sync.for_track(uri, "Lied", "Band", None, 200000)
+        assert not out["exact"] and out["analysis"] == "unsure"
+        assert out["text"] == "Erste Zeile\\nzweite Zeile" and out["lines"] == []
+        al.result["aligned"] = 2
+        al.result["lines"][1]["state"] = "done"
+        al.result["lines"][1]["words"] = [{"w": "zweite", "s": 15000, "e": 15200},
+                                            {"w": "Zeile", "s": 15300, "e": 15700}]
         out = await sync.for_track(uri, "Lied", "Band", None, 200000)
         assert out["exact"] and out["text"] == "" and [l["t"] for l in out["lines"]] == [9100, 15000]
-        assert out["lines"][0]["words"][1]["s"] == 9500 and "words" not in out["lines"][1]
+        assert out["lines"][0]["words"][1]["s"] == 9500 and out["lines"][1]["words"][0]["s"] == 15000
         # mit LRC-Zeiten wie lrclib; leer = löschen
         assert sync.set_custom(uri, "[00:09.00]Erste Zeile")["timed"]
         assert sync.set_custom(uri, "  ")["custom"] is False and lyr.custom(uri) is None
+    asyncio.run(run())
+
+
+def test_custom_unfinished_compressed_rough_times_do_not_animate(tmp_path):
+    """80 Zeilen mit falschen 0..42-s-Grobzeiten bleiben ungetaktet, bis geprüft."""
+    uri = "spotify:track:AAAAAAAAAAAAAAAAAAAAAA"
+
+    async def run():
+        lyr = L.Lyrics(None, "t", custom_dir=str(tmp_path / "own"))
+        sync = L.LyricSync(None, lyr, FakeAligner(), Clock())
+        sync.set_custom(uri, "\\n".join(f"Line {i} with words" for i in range(80)))
+        plain = lyr.custom(uri)["plain_lines"]
+        sync.aligner.result = {
+            "untimed": True, "rough": "done", "complete": False, "aligned": 0, "total": 80,
+            "lines": [{"t": i * 530, "text": line, "state": "failed" if i >= 25 else "open",
+                       "words": None} for i, line in enumerate(plain)],
+        }
+        out = await sync.for_track(uri, "Test", "Band", None, 231000)
+        assert out["analysis"] == "running" and not out["exact"]
+        assert out["text"] == "\\n".join(plain) and not out["lines"]
+        sync.aligner.result["complete"] = True
+        out = await sync.for_track(uri, "Test", "Band", None, 231000)
+        assert out["analysis"] == "unsure" and not out["lines"]
+        # Auch "complete" und eine hohe Trefferquote genügen nicht, wenn einzelne
+        # Zeilen weiterhin nur unvalidierte Grobzeiten tragen.
+        sync.aligner.result["aligned"] = 79
+        for l in sync.aligner.result["lines"][:-1]:
+            l["state"] = "done"
+            l["words"] = [{"w": "Line", "s": l["t"], "e": l["t"] + 120}]
+        out = await sync.for_track(uri, "Test", "Band", None, 231000)
+        assert out["analysis"] == "unsure" and out["text"] == "\\n".join(plain) and not out["lines"]
+
     asyncio.run(run())
 
 

@@ -5,8 +5,11 @@ on:
     paths:
       - "spotify_flex/eq/flexeq.c"
       - "spotify_flex/rootfs/opt/flex/flex/lyricsync.py"
+      - "spotify_flex/rootfs/opt/flex/flex/lyrics_providers.py"
       - "spotify_flex/rootfs/opt/flex/flex/server.py"
       - "tests/test_lyricsync.py"
+      - "tests/test_lyrics_sources.py"
+      - "tests/test_lyrics_providers.py"
       - "tests/test_audio_sync.py"
       - ".github/workflows/lyrics-sync-pr.yml"
   workflow_dispatch:
@@ -24,6 +27,6 @@ jobs:
           python-version: "3.12"
       - run: pip install pytest aiohttp
       - name: Test PCM timestamp mapping and audible position
-        run: python -m pytest -q tests/test_lyricsync.py tests/test_audio_sync.py
+        run: python -m pytest -q tests/test_lyricsync.py tests/test_audio_sync.py tests/test_lyrics_sources.py tests/test_lyrics_providers.py
       - name: Compile PCM tap producer
         run: cc -std=c11 -Wall -Wextra -o /tmp/flex-eq spotify_flex/eq/flexeq.c -lm

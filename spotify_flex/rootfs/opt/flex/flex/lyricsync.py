@@ -1,6 +1,6 @@
 """Liedtexte für die Kachel – und genaue Wortzeiten über den Analyse-Container (flex-lyrics-aligner).
 
-* Liedtext: lrclib.net, als Ausweichquelle Netease Cloud Music; zentral geholt und pro Titel zwischengespeichert.
+* Liedtext: lrclib.net, danach optional Netease, Better Lyrics und SyncLRC; pro Titel zwischengespeichert.
 * Genauigkeit: flex-eq zweigt das gespielte PCM nicht-blockierend nach /run/flex/tap.raw ab. Dieses Modul
   ordnet jede Probe der Titelposition zu und schickt sie stückweise an den Container im Heimnetz, der den
   Text Wort für Wort an den Gesang anlegt. Gespeichert werden dort nur Zeitstempel.
@@ -23,6 +23,8 @@ from collections import OrderedDict, deque
 from typing import Any, Awaitable, Callable
 
 import aiohttp
+
+from .lyrics_providers import ExtraLyricsProviders
 
 _LOGGER = logging.getLogger("flex.lyrics")
 
@@ -102,7 +104,7 @@ def exact_enough(res: dict | None) -> bool:
 class Lyrics:
     """Liedtext-Abruf mit Zwischenspeicher (im Speicher, pro Titel-URI).
 
-    Reihenfolge: lrclib (genau, dann mit bereinigtem Titel, dann Suche) → Netease (optional).
+    Reihenfolge: lrclib (genau, bereinigt, Suche) → Netease → Better Lyrics → SyncLRC (optional).
     Ein synchroner Text schlägt immer einen reinen Klartext, egal aus welcher Quelle.
     """
 
@@ -112,6 +114,7 @@ class Lyrics:
         self.custom_dir = custom_dir            # eigene Liedtexte: <dir>/<Titel-ID>.txt
         self._ua = f"spotify-flex {version} (https://github.com/fab242/ha-spotify-flex-app)"
         self.extra_sources = extra_sources
+        self._fallback = ExtraLyricsProviders(session)
         self.cache: OrderedDict[str, dict] = OrderedDict()
         self.misses: OrderedDict[str, float] = OrderedDict()   # uri -> Zeitpunkt des letzten Fehlschlags
         self._pending: dict[str, asyncio.Task] = {}
@@ -215,6 +218,20 @@ class Lyrics:
             if ne and ne["lines"]:
                 return ne
             plain = plain or ne
+
+            # Neue Quellen nur als Fallback: eigene Texte und bisherige Treffer behalten Vorrang.
+            # Auch hier sind verlässliche Zeilenzeiten wichtiger als ungetakteter Klartext.
+            cleaned, main = clean_title(title), artists[0] if artists else ""
+            duration_s = round(duration_ms / 1000) if duration_ms else None
+            better = await self._fallback.betterlyrics(cleaned, main, album or "", duration_s)
+            if better and better["lines"]:
+                return better
+            plain = plain or better
+
+            sync = await self._fallback.synclrc(cleaned, main, album or "", duration_s)
+            if sync and sync["lines"]:
+                return sync
+            plain = plain or sync
         return plain or {"lines": [], "text": "", "source": None}
 
     @staticmethod

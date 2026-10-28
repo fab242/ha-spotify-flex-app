@@ -2,6 +2,7 @@
 
 ## 1.17.3
 
+- Autoplay nach Playlist-Ende deaktiviert (`autoplay: false` in go-librespot); Spotify spielt keine algorithmischen Songs mehr nach dem Ende einer Playlist.
 - Zusätzliche automatische Liedtext-Fallbacks: Better Lyrics (TTML, QQ, KuGou) und SyncLRC, insbesondere für Titel ohne Treffer in LRCLIB/Netease.
 - Korrekte Priorität eigener und synchronisierter Texte; keine Änderungen an der lokalen Wortanalyse.
 - Dokumentierte API-Endpunkte mit kurzen Timeouts, Schutz vor 429/401, SyncLRC-Anfragelimit und vorsichtigem Metadaten-/Dauerabgleich.

@@ -91,6 +91,7 @@ volume_steps: 100
 normalisation_disabled: ${NORM_DISABLED}
 zeroconf_enabled: ${ZEROCONF}
 zeroconf_backend: avahi
+autoplay: false
 credentials:
   type: device_auth
 server:

@@ -275,6 +275,8 @@ class FlexPlayer(FlexBase):
 
     _attr_translation_key = "player"
     _attr_supported_features = MAIN_FEATURES
+    # Takt ändert sich nur pro Titel und dient nur der Anzeige: nicht im Recorder speichern
+    _unrecorded_attributes = frozenset({"beat_bpm", "beat_offset_ms", "beat_confidence"})
 
     def __init__(self, coordinator: FlexCoordinator) -> None:
         super().__init__(coordinator)
@@ -316,9 +318,16 @@ class FlexPlayer(FlexBase):
                 "sleep_timer_ends": self.coordinator.sleep_ends.isoformat() if self.coordinator.sleep_ends else None,
                 "integration": "spotify_flex_app",
                 "audio_latency_ms": (self.coordinator.player.get("track") or {}).get("latency_ms"),
+                # Takt des Titels (für Visualisierungen; Taktstart in Titelposition wie media_position)
+                **self._beat_attrs(),
                 # all speaker players + group select, so cards need no registry lookup
                 "speaker_entities": [e for e in (self._speaker_entity_id(s["id"]) for s in self.coordinator.speakers) if e],
                 "group_entity": er.async_get(self.hass).async_get_entity_id("select", DOMAIN, "group")}
+
+    def _beat_attrs(self) -> dict:
+        b = (self.coordinator.player.get("track") or {}).get("beats") or {}
+        return {"beat_bpm": b.get("bpm"), "beat_offset_ms": b.get("offset_ms"),
+                "beat_confidence": b.get("confidence")}
 
     async def async_set_volume_level(self, volume: float) -> None:
         await self._player("volume", {"percent": round(volume * 100)})

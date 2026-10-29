@@ -513,3 +513,63 @@ def test_reads_fxt3_fifo_messages_with_capture_timestamp(tmp_path):
         task.cancel()
         assert got == [(12345, 2000, stamp)], got
     asyncio.run(run())
+
+
+# ------------------------------------------------------------------ Takt
+class BeatAligner(FakeAligner):
+    """Container 1.5.0: Titel ohne Liedtext bekommen eine reine Takt-Sitzung, GET liefert den Takt."""
+
+    def __init__(self):
+        super().__init__(result={"beats": {"version": 1, "bpm": 123.4, "offset_ms": 210, "confidence": 0.8,
+                                           "covered_ms": 45000}})
+
+    async def call(self, method, path, *, json_body=None, data=None, params=None, timeout=20):
+        if path.endswith("/start") and json_body and json_body.get("beats_only"):
+            self.calls.append((method, path, json_body, None, params))
+            return {"state": "beats"}
+        return await super().call(method, path, json_body=json_body, data=data, params=params, timeout=timeout)
+
+
+def test_track_without_lyrics_feeds_only_beat_detection_and_beats_are_cached(monkeypatch):
+    monkeypatch.setattr(L, "BEATS_POLL_SECONDS", 0.05)
+
+    async def run():
+        clock = Clock()
+        al = BeatAligner()
+        sync = L.LyricSync(None, FakeLyrics([]), al, clock)
+        sent = []
+        sync._post = lambda item: sent.append(item)
+        _pump(sync, clock, 0.3, 0)
+        await asyncio.sleep(0.2)
+        _pump(sync, clock, 12, 20000)
+        starts = [c for c in al.calls if c[1].endswith("/start")]
+        assert starts and starts[0][2]["beats_only"] is True and starts[0][2]["lines"] == []
+        assert [s for s in sent if s[0] == "audio"], "Audio für die Takterkennung"
+        assert "AAAAAAAAAAAAAAAAAAAAAA" in sync.no_lyrics
+        b = sync.beats_for("AAAAAAAAAAAAAAAAAAAAAA")
+        assert b == {"bpm": 123.4, "offset_ms": 210, "confidence": 0.8, "covered_ms": 45000}
+        assert sync.beats_for(None) is None and sync.beats_for("BBBBBBBBBBBBBBBBBBBBBB") is None
+        sync._beats_task.cancel()
+    asyncio.run(run())
+
+
+def test_old_container_without_beat_support_turns_feed_off():
+    async def run():
+        clock = Clock()
+
+        class Old(FakeAligner):
+            async def call(self, method, path, *, json_body=None, data=None, params=None, timeout=20):
+                if path.endswith("/start") and json_body and json_body.get("beats_only"):
+                    return None                          # 1.4.x: „Kein Liedtext.“ -> Fehler
+                return await super().call(method, path, json_body=json_body, data=data, params=params,
+                                          timeout=timeout)
+        sync = L.LyricSync(None, FakeLyrics([]), Old(), clock)
+        sent = []
+        sync._post = lambda item: sent.append(item)
+        _pump(sync, clock, 0.3, 0)
+        await asyncio.sleep(0.2)
+        _pump(sync, clock, 12, 20000)
+        assert not [s for s in sent if s[0] == "audio"] and "AAAAAAAAAAAAAAAAAAAAAA" in sync.skip
+        assert sync.beats_for("AAAAAAAAAAAAAAAAAAAAAA") is None
+        sync._beats_task.cancel()
+    asyncio.run(run())

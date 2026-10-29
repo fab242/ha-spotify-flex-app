@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.4
+
+- Takt je Titel aus dem Analyse-Container (ab flex-lyrics-aligner 1.5.0): Tempo, Taktstart und Vertrauen als Player-Attribute `beat_bpm`, `beat_offset_ms`, `beat_confidence` (nicht im Recorder). Taktstart in Titelposition, passend zu `media_position`.
+- Titel ohne Liedtext (aus eigenen Playlists) füttern nur noch die Takterkennung; ältere Container lehnen das ab, dann bleibt alles wie bisher.
+- Die mitgelieferte Integration ändert sich: nach dem App-Update ist ein Home-Assistant-Neustart nötig, damit die neuen Attribute erscheinen.
+
 ## 1.17.3
 
 - Zusätzliche automatische Liedtext-Fallbacks: Better Lyrics (TTML, QQ, KuGou) und SyncLRC, insbesondere für Titel ohne Treffer in LRCLIB/Netease.

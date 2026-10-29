@@ -37,6 +37,8 @@ HEADER3_TIME = struct.Struct("<Q")  # FXT3: zusätzliche CLOCK_MONOTONIC-Nanosek
 MAX_TAP_AGE_MS = 30_000          # extrem verspätete FIFO-Nachrichten nicht falsch zuordnen
 LA_FRAMES = 256                       # Verzögerung des Limiters in flex-eq
 CHUNK_SECONDS = 10.0
+BEATS_POLL_SECONDS = 15.0        # so oft das Taktergebnis des laufenden Titels beim Container abfragen
+BEATS_POLL_MAX = 60
 LRCLIB = "https://lrclib.net/api"
 TS = re.compile(r"\[(\d+):(\d+(?:[.,]\d+)?)\]")
 WTS = re.compile(r"<(\d+):(\d+(?:[.,]\d+)?)>")
@@ -504,6 +506,8 @@ class LyricSync:
                 self.no_lyrics = set(json.loads(open(no_lyrics_file, encoding="utf-8").read()))
             except (OSError, ValueError, TypeError):
                 pass
+        self.beats: OrderedDict[str, dict] = OrderedDict()   # Takt je Titel (Tempo, Taktstart, Vertrauen)
+        self._beats_task: asyncio.Task | None = None
         self._task: asyncio.Task | None = None
         self._sender: asyncio.Task | None = None
         self._indexer: asyncio.Task | None = None
@@ -698,10 +702,44 @@ class LyricSync:
             self._flush(old)
             if old.active:
                 self._post(("finish", old.track_id, None))
+        if self.aligner and self.aligner.available:
+            self._watch_beats(track_id)
         if track_id in self.skip or not (self.aligner and self.aligner.available):
             self.feed.state = "off"
             return
         asyncio.ensure_future(self._begin(self.feed, uri))
+
+    # ------------------------------------------------------------- Takt
+    def beats_for(self, track_id: str | None) -> dict | None:
+        """Bekannter Takt eines Titels (nur Zahlen) oder None."""
+        return self.beats.get(track_id) if track_id else None
+
+    def _watch_beats(self, track_id: str) -> None:
+        if self._beats_task and not self._beats_task.done():
+            self._beats_task.cancel()
+        self._beats_task = asyncio.ensure_future(self._poll_beats(track_id))
+
+    async def _poll_beats(self, track_id: str) -> None:
+        """Taktergebnis des laufenden Titels abholen, solange es sich noch verbessern kann."""
+        try:
+            for _ in range(BEATS_POLL_MAX):
+                res = await self.aligner.call("GET", f"/tracks/{track_id}", timeout=8)
+                b = (res or {}).get("beats")
+                if isinstance(b, dict) and b.get("bpm"):
+                    self.beats[track_id] = {k: b.get(k) for k in ("bpm", "offset_ms", "confidence", "covered_ms")}
+                    self.beats.move_to_end(track_id)
+                    while len(self.beats) > 50:
+                        self.beats.popitem(last=False)
+                feed = self.feed
+                if feed is None or feed.track_id != track_id:
+                    return                                  # Titel gewechselt
+                if feed.state == "off" and (res is None or b):
+                    return                                  # keine Analyse läuft: mehr wird es nicht
+                await asyncio.sleep(BEATS_POLL_SECONDS)
+        except asyncio.CancelledError:
+            pass
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Takt konnte nicht abgefragt werden", exc_info=True)
 
     async def _begin(self, feed: TrackFeed, uri: str) -> None:
         """Liedtext holen und die Analyse starten; bis dahin angekommenes Audio nachreichen."""
@@ -719,13 +757,19 @@ class LyricSync:
                                           track.get("album_name"), track.get("duration"))
             send = res["lines"] or [{"text": t} for t in res.get("plain_lines") or []]
             if not send:
-                self.skip.add(feed.track_id)
                 self._remember_no_lyrics(feed.track_id)
-                feed.state = "off"
-                return
-            started = await self.aligner.call("POST", f"/tracks/{feed.track_id}/start", json_body={
-                "duration_ms": int(track.get("duration") or 0), "lines": send,
-                "mapping_revision": feed.mapping_revision})
+                # kein Liedtext: nur die Takterkennung füttern (ältere Container lehnen das ab -> aus)
+                started = await self.aligner.call("POST", f"/tracks/{feed.track_id}/start", json_body={
+                    "duration_ms": int(track.get("duration") or 0), "lines": [], "beats_only": True,
+                    "mapping_revision": feed.mapping_revision})
+                if not started or started.get("state") not in ("beats", "running"):
+                    self.skip.add(feed.track_id)
+                    feed.state = "off"
+                    return
+            else:
+                started = await self.aligner.call("POST", f"/tracks/{feed.track_id}/start", json_body={
+                    "duration_ms": int(track.get("duration") or 0), "lines": send,
+                    "mapping_revision": feed.mapping_revision})
             if not started or started.get("state") == "done":
                 if started:
                     self.skip.add(feed.track_id)          # schon exakt – nichts zu tun

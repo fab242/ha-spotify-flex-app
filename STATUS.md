@@ -23,3 +23,10 @@ Nur bestätigte Informationen als erledigt markieren. Diese Datei ist keine Live
 - Anbieter-Fallbacks Better Lyrics (TTML, QQ, KuGou) und SyncLRC in `lyrics_providers.py`; an bestehendes `lyricsync.py` angebunden.
 - Quelle LRCLIB, Netease und eigene Texte bleiben vorrangig; Version 1.17.3 im PR vorbereitet.
 - 6 isolierte Offline-Provider-Tests lokal erfolgreich; GitHub Actions „Lyrics sync regression tests“ für PR #5 erfolgreich (Run 40329229386, 26.10.2026). Live-API-Erfolg nicht bestätigt.
+
+## Taktdaten für Visualisierungen – zur Prüfung (29.10.2026)
+- Arbeitsbranch `feature/taktdaten` (noch nicht in `main`), Version 1.17.4.
+- `lyricsync` fragt beim Titelwechsel den Takt beim Container ab (alle 15 s, solange er sich verbessern kann) und hält ihn je Titel vor; `player_view` liefert `track.beats`; die Integration zeigt `beat_bpm`, `beat_offset_ms`, `beat_confidence` am Spotify-Flex-Player (`_unrecorded_attributes`).
+- Titel ohne Liedtext: `/start` mit `beats_only: true` (nur Takterkennung). Playlist-Beschränkung unverändert.
+- Tests: `tests/` 91 grün bis auf den schon vorher fehlschlagenden `test_flexeq.py::test_tap_copies_raw_pcm…` (Umgebung); `tests_ha/` 11 grün (neu: Taktattribute). Ein Zeit-Test in `test_lyricsync.py` war einmal knapp (Wanduhr-Toleranz), danach 4× grün.
+- Benötigt flex-lyrics-aligner 1.5.0; mit älterem Container keine Taktdaten, sonst unverändert.

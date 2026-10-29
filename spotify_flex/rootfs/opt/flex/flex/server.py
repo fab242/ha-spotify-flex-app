@@ -327,6 +327,9 @@ class App:
                 "spotify_position_ms": track.get("position"),
                 "latency_ms": round(self.latency_ms()) if self.latency_ms() is not None else None,
                 "duration_ms": track.get("duration"),
+                # Takt (Tempo, Taktstart in Titelposition, Vertrauen) aus dem Analyse-Container
+                "beats": self.lyricsync.beats_for((track.get("uri") or "").rpartition(":")[2])
+                if getattr(self, "lyricsync", None) else None,
                 "format": track.get("format"),
             }
         steps = s.get("volume_steps") or 100

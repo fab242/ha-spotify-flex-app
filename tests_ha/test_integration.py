@@ -339,6 +339,7 @@ async def test_audible_position_uses_app_timestamp(hass: HomeAssistant, fake: Fa
     assert st.attributes["media_position"] == 61.5
     assert abs(st.attributes["media_position_updated_at"].timestamp() * 1000 - at) < 5
     assert st.attributes["audio_latency_ms"] == 4800
+    assert st.attributes["beat_bpm"] is None                 # noch kein Takt bekannt
 
     coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
     new = copy.deepcopy(coordinator.data)
@@ -395,3 +396,14 @@ async def test_lyrics_play_pending_service(hass: HomeAssistant, fake: FakeApp) -
                                        blocking=True, return_response=True)
     assert r == {"count": 3, "pending": 3, "total": 10, "started": True}
     assert ("POST", "/api/lyrics/play_pending", {"context_uri": "spotify:playlist:P1abcdefgh", "dry_run": False}, None) in fake.calls
+
+
+async def test_beat_attributes_from_app(hass: HomeAssistant, fake: FakeApp) -> None:
+    """Takt aus dem Analyse-Container wird als Attribut durchgereicht (ohne Recorder)."""
+    fake.state["player"]["track"].update(beats={"bpm": 123.4, "offset_ms": 210, "confidence": 0.8,
+                                                "covered_ms": 45000})
+    await _setup_via_discovery(hass)
+    st = hass.states.get("media_player.spotify_flex_player")
+    assert st.attributes["beat_bpm"] == 123.4
+    assert st.attributes["beat_offset_ms"] == 210
+    assert st.attributes["beat_confidence"] == 0.8

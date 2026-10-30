@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.17.5
+
+- Abspielen: Antwortet der Spotify-Connect-Empfänger gar nicht, kommt nach 3 s eine klare Meldung statt nach 10 s „Empfänger nicht erreichbar (TimeoutError)“.
+- Abspielen: Der Empfänger hat 15 s Zeit, den Spotify-Kontext zu laden (vorher 10 s). Hängt die Spotify-Verbindung, lautet die Meldung „Spotify-Verbindung antwortet gerade nicht – bitte erneut versuchen“.
+- Netzwerk-Ausweich-IPs: Ein gesetzter Ausweich-Server bleibt, solange er antwortet, und wird erst nach zwei Fehlprüfungen in Folge gewechselt (kein Hin- und Herspringen mehr alle 30 Minuten).
+- Netzwerk-Ausweich-IPs: Geprüft wird mit einer echten HTTPS-Anfrage statt nur dem Verbindungsaufbau; langsame Server (über 2 s) gelten als nicht erreichbar, unter mehreren Ausweich-Servern wird der schnellste gewählt.
+- Ist gar kein Spotify-Server erreichbar (Netz weg), bleiben die bisherigen Ausweich-IPs unverändert.
+
 ## 1.17.4
 
 - Takt je Titel aus dem Analyse-Container (ab flex-lyrics-aligner 1.5.0): Tempo, Taktstart und Vertrauen als Player-Attribute `beat_bpm`, `beat_offset_ms`, `beat_confidence` (nicht im Recorder). Taktstart in Titelposition, passend zu `media_position`.

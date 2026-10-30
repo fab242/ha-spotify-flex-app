@@ -14,6 +14,10 @@ from .const import LIBRESPOT_URL, OWNTONE_URL
 _LOGGER = logging.getLogger(__name__)
 TIMEOUT = aiohttp.ClientTimeout(total=10)
 READY_TIMEOUT = 3  # Sekunden für den Vorab-Check vor play()
+# /player/play wartet in go-librespot auf den Spotify-Kontext (spclient). Das dauert bei
+# Problemen länger als 10 s. Das HA-Client-Limit für /api/play liegt bei 20 s, daher
+# bleibt dieser Wert deutlich darunter, damit das Backend vorher eine Antwort liefert.
+PLAY_TIMEOUT = 15
 
 
 async def _call(session: aiohttp.ClientSession, method: str, url: str, body: Any = None,
@@ -74,7 +78,17 @@ class Librespot:
         if position:
             body["position"] = int(position)
         await self._ensure_ready()
-        await self._post("/player/play", body)
+        try:
+            await _call(self._s, "POST", LIBRESPOT_URL + "/player/play", body, timeout=PLAY_TIMEOUT)
+        except SpotifyError as err:
+            text = str(err)
+            if "context" in text or "spclient" in text:
+                # go-librespot läuft, kann den Spotify-Kontext aber gerade nicht laden
+                raise SpotifyError("Spotify-Verbindung antwortet gerade nicht (Kontext nicht geladen) – "
+                                   "bitte erneut versuchen.", err.status) from err
+            if "nicht erreichbar" in text:
+                raise SpotifyError("Spotify Connect antwortet nicht rechtzeitig – bitte erneut versuchen.") from err
+            raise
 
     async def resume(self) -> None:
         await self._post("/player/resume")

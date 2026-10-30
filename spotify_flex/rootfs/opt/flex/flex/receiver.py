@@ -13,6 +13,7 @@ from .const import LIBRESPOT_URL, OWNTONE_URL
 
 _LOGGER = logging.getLogger(__name__)
 TIMEOUT = aiohttp.ClientTimeout(total=10)
+READY_TIMEOUT = 3  # Sekunden für den Vorab-Check vor play()
 
 
 async def _call(session: aiohttp.ClientSession, method: str, url: str, body: Any = None,
@@ -54,12 +55,25 @@ class Librespot:
     async def auth_code(self) -> dict | None:
         return await _call(self._s, "GET", LIBRESPOT_URL + "/auth/code", timeout=3)
 
+    async def _ensure_ready(self) -> None:
+        """Kurzer Vorab-Check: ohne ihn wartet /player/play den vollen 10-s-Timeout ab.
+
+        Antwortet go-librespot nicht (Neustart, Login ausstehend), wird das sofort
+        mit einer verständlichen Meldung beendet, bevor ein Play-Befehl gesendet wird.
+        """
+        try:
+            await _call(self._s, "GET", LIBRESPOT_URL + "/", timeout=READY_TIMEOUT)
+        except SpotifyError as err:
+            raise SpotifyError("Spotify Connect antwortet nicht – läuft der Receiver (go-librespot) "
+                               "und ist er angemeldet?") from err
+
     async def play(self, uri: str, skip_to_uri: str | None = None, position: int | None = None) -> None:
         body: dict[str, Any] = {"uri": valid_uri(uri)}
         if skip_to_uri:
             body["skip_to_uri"] = valid_uri(skip_to_uri)
         if position:
             body["position"] = int(position)
+        await self._ensure_ready()
         await self._post("/player/play", body)
 
     async def resume(self) -> None:

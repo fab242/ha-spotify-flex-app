@@ -88,6 +88,7 @@ audio_output_pipe: /run/flex/spotify.raw
 audio_output_pipe_format: s16le
 initial_volume: 60
 volume_steps: 100
+disable_autoplay: true
 normalisation_disabled: ${NORM_DISABLED}
 zeroconf_enabled: ${ZEROCONF}
 zeroconf_backend: avahi

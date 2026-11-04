@@ -1,5 +1,8 @@
 import asyncio
 import json
+import os
+from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -11,12 +14,30 @@ device_name: "Home Flex"
 device_type: speaker
 bitrate: 320
 audio_backend: pipe
+disable_autoplay: true
 normalisation_disabled: false
 zeroconf_enabled: false
 server:
   enabled: true
   port: 3678
 """
+
+
+def test_generated_receiver_config_disables_autoplay(tmp_path):
+    """Render the real startup heredoc without executing privileged init steps."""
+    startup = (Path(__file__).resolve().parents[1] /
+               "spotify_flex/rootfs/etc/s6-overlay/s6-rc.d/init-flex/up-script").read_text()
+    marker = "cat > /config/go-librespot/config.yml <<EOF\n"
+    assert startup.count(marker) == 1
+    template = startup.split(marker, 1)[1].split("\nEOF\n", 1)[0]
+    config = tmp_path / "config.yml"
+    env = {**os.environ, "LOG_LEVEL": "info", "DEVICE_NAME": "Home Flex",
+           "BITRATE": "320", "NORM_DISABLED": "false", "ZEROCONF": "false"}
+    subprocess.run(["bash", "-eu", "-c", 'cat > "$1" <<EOF\n' + template + "\nEOF\n",
+                    "bash", str(config)], check=True, env=env)
+    autoplay_settings = [line for line in config.read_text().splitlines()
+                         if line.startswith("disable_autoplay:")]
+    assert autoplay_settings == ["disable_autoplay: true"]
 
 
 def test_validate():
@@ -35,6 +56,7 @@ def test_render_librespot_keeps_other_keys():
     assert "\nbitrate: 96\n" in out
     assert "normalisation_disabled: true" in out
     assert "device_type: speaker" in out and "  port: 3678" in out and "zeroconf_enabled: false" in out
+    assert out.count("disable_autoplay: true") == 1
     assert out.count("bitrate:") == 1
 
 
@@ -68,6 +90,7 @@ def test_apply(tmp_path, monkeypatch):
     assert pushed == [{**current, "bitrate": "160", "device_name": "Küche"}]  # full option set
     assert json.loads(opts.read_text())["device_name"] == "Küche"
     assert "\nbitrate: 160\n" in cfg.read_text() and 'device_name: "Küche"' in cfg.read_text()
+    assert "disable_autoplay: true" in cfg.read_text()
     assert new["zeroconf"] is False and new["ha_integration"] is True
 
 

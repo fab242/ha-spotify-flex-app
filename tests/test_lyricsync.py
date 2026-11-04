@@ -581,7 +581,7 @@ def test_short_pcm_chunks_overlap_without_fake_gaps():
         sent = []
         sync._post = sent.append
         idx = _pump(sync, clock, 0.5, 0)
-        await asyncio.sleep(0.15)
+        await _wait(clock, 0.15)  # gepausierte Testuhr: kein PCM = kein zusätzlich verstrichener Song
         _pump(sync, clock, 3, idx)
         audio = [p[2] for p in sent if p[0] == "audio"]
         assert len(audio) >= 4
@@ -643,3 +643,14 @@ def test_dynamics_match_heard_position_and_reject_missing_or_wrong_revision():
         clock.paused = True
         assert not (await sync._current_dynamics(track_id))["valid"]
     asyncio.run(run())
+
+def test_seek_immediately_invalidates_existing_dynamics():
+    clock = Clock(pos=4500)
+    sync = L.LyricSync(None, FakeLyrics(LINES), FakeAligner(), clock, latency=lambda: 4000)
+    track_id = "AAAAAAAAAAAAAAAAAAAAAA"
+    sync._dynamics_state = {"track_id": track_id, "valid": True, "frame_ms": 500,
+                            "bass_energy": 200, "energy": 100, "onset_strength": 255,
+                            "sampled_at_ms": int(time.time() * 1000)}
+    assert sync.dynamics_for(track_id)["valid"]
+    sync.mark_transport_change()
+    assert sync.dynamics_for(track_id)["valid"] is False

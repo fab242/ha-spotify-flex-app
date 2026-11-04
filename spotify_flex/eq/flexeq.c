@@ -209,7 +209,7 @@ static int open_out(const char *path) {
 }
 
 /* ---- Abzweig für die Liedtext-Analyse (optional, 4. Argument) ------------------------------
- * Rohes PCM vor dem Equalizer, als Nachrichten <= PIPE_BUF (atomar): "FXT2", uint32 Frames,
+ * Rohes PCM vor dem Equalizer, als Nachrichten <= PIPE_BUF (atomar): "FXT3", uint32 Frames,
  * uint64 fortlaufender Frame-Zähler, uint32 Bytes in der Pipe zu OwnTone, dann uint64
  * CLOCK_MONOTONIC-Nanosekunden beim Abzweigen und die Samples. Der Zeitstempel verhindert,
  * dass Python bei voller Tap-FIFO alte Samples mit der aktuellen Spotify-Position beschriftet.

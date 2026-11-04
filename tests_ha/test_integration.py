@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import time
 from unittest.mock import patch
 
 import pytest
@@ -407,3 +408,42 @@ async def test_beat_attributes_from_app(hass: HomeAssistant, fake: FakeApp) -> N
     assert st.attributes["beat_bpm"] == 123.4
     assert st.attributes["beat_offset_ms"] == 210
     assert st.attributes["beat_confidence"] == 0.8
+
+async def test_dynamics_attributes_push_and_expiry(hass: HomeAssistant, fake: FakeApp) -> None:
+    """Nur gültige zeitnahe Frames zum aktuellen Titel; WebSocket-Stillstand räumt auf."""
+    track = fake.state["player"]["track"]
+    track["dynamics"] = {"track_id": "T1", "valid": True, "frame_ms": 1000,
+                         "bass_energy": 184, "energy": 151, "onset_strength": 208,
+                         "sampled_at_ms": int(time.time() * 1000)}
+    await _setup_via_discovery(hass)
+    player_id = "media_player.spotify_flex_player"
+    st = hass.states.get(player_id)
+    assert st.attributes["dynamics_valid"] is True
+    assert st.attributes["dynamics_track_id"] == "T1"
+    assert st.attributes["dynamics_frame_ms"] == 1000
+    assert st.attributes["dynamics_bass_energy"] == 184
+    assert st.attributes["dynamics_energy"] == 151
+    assert st.attributes["dynamics_onset_strength"] == 208
+
+    coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+    await coordinator._on_message({"type": "dynamics", "data": {
+        "track_id": "NOT_CURRENT", "valid": True, "frame_ms": 1100,
+        "bass_energy": 255, "energy": 255, "onset_strength": 255,
+        "sampled_at_ms": int(time.time() * 1000)}})
+    await hass.async_block_till_done()
+    assert hass.states.get(player_id).attributes["dynamics_bass_energy"] == 184
+
+    await coordinator._on_message({"type": "dynamics", "data": {
+        "track_id": "T1", "valid": True, "frame_ms": 1100,
+        "bass_energy": 200, "energy": 140, "onset_strength": 225,
+        "sampled_at_ms": int(time.time() * 1000)}})
+    await hass.async_block_till_done()
+    assert hass.states.get(player_id).attributes["dynamics_bass_energy"] == 200
+    coordinator._dynamics_seen_at -= 2
+    coordinator._invalidate_dynamics_if_stale()
+    await hass.async_block_till_done()
+    st = hass.states.get(player_id)
+    assert st.attributes["dynamics_valid"] is False
+    assert st.attributes["dynamics_frame_ms"] is None
+    assert st.attributes["dynamics_bass_energy"] is None
+    assert st.attributes["dynamics_onset_strength"] is None

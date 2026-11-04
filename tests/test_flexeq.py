@@ -140,13 +140,14 @@ def test_tap_copies_raw_pcm_with_frame_counter_and_never_blocks(binary, tmp_path
     th.join(5)
     frames, counters, pos = [], [], 0
     while pos < len(tapped):
-        assert tapped[pos:pos + 4] == b"FXT2"
-        n, idx, queued = struct.unpack_from("<IQI", tapped, pos + 4)
+        assert tapped[pos:pos + 4] == b"FXT3"
+        n, idx, queued, captured_ns = struct.unpack_from("<IQIQ", tapped, pos + 4)
+        assert captured_ns > 0  # CLOCK_MONOTONIC aus FXT3
         assert 0 <= queued <= (1 << 20)
-        assert 20 + n * 4 <= 4096
+        assert 28 + n * 4 <= 4096
         counters.append((idx, n))
-        frames.append(bytes(tapped[pos + 20:pos + 20 + n * 4]))
-        pos += 20 + n * 4
+        frames.append(bytes(tapped[pos + 28:pos + 28 + n * 4]))
+        pos += 28 + n * 4
     raw = np.frombuffer(b"".join(frames), dtype=np.int16)
     assert np.array_equal(raw, pcm)                          # unverändert, lückenlos
     assert all(a[0] + a[1] == b[0] for a, b in zip(counters, counters[1:]))

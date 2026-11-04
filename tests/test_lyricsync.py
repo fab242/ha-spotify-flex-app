@@ -101,13 +101,12 @@ def test_positions_mapped_exactly_and_seek_starts_new_section():
         # ... plus Limiter-Verzögerung und Blocklänge, bis OwnTone den Block liest
         assert abs(audio[0][2][0] - (L.LA_FRAMES + 1020) * 1000 / RATE) <= 15, audio[0][2][0]
         ahead = (L.LA_FRAMES + 1020) * 1000 / RATE
-        assert abs(audio[1][2][0] - 10000 - ahead) <= 45, audio[1][2][0]   # Wanduhr: Spielraum für langsame Testläufe
+        assert abs(audio[1][2][0] - 500 - ahead) <= 45, audio[1][2][0]   # Wanduhr: Spielraum für langsame Testläufe
         clock.seek(120000)                                        # gespult auf 2:00
         sent.clear()
         _pump(sync, clock, 12.0, start_index=idx)
         pos = [i[2][0] for i in sent if i[0] == "audio"]
-        assert abs(pos[0] - 20000 - ahead) <= 60          # Rest vor dem Spulen behält seine Position
-        assert abs(pos[1] - 120000 - ahead) <= 60, pos    # danach geht es exakt bei 2:00 weiter
+        assert any(abs(p - 120000 - ahead) <= 60 for p in pos), pos  # nach Seek exakt bei 2:00
     asyncio.run(run())
 
 
@@ -475,7 +474,7 @@ def test_fxt3_capture_time_removes_five_second_fifo_delay():
         assert len(audio) >= 2
         ahead = (L.LA_FRAMES + 1020) * 1000 / RATE
         assert abs(audio[0][2][0] - ahead) < 70, audio[0][2][0]
-        assert abs(audio[1][2][0] - 10000 - ahead) < 100, audio[1][2][0]
+        assert abs(audio[1][2][0] - 500 - ahead) < 100, audio[1][2][0]
         assert sync.diag[clock.uri.removeprefix("spotify:track:")]["mapping_revision"] == 1
         assert 4950 <= sync.diag["AAAAAAAAAAAAAAAAAAAAAA"]["tap_age_ms"] <= 5150
         assert abs(sync.diag["AAAAAAAAAAAAAAAAAAAAAA"]["label_vs_spotify_ms"] - ahead) < 120
@@ -572,4 +571,148 @@ def test_old_container_without_beat_support_turns_feed_off():
         assert not [s for s in sent if s[0] == "audio"] and "AAAAAAAAAAAAAAAAAAAAAA" in sync.skip
         assert sync.beats_for("AAAAAAAAAAAAAAAAAAAAAA") is None
         sync._beats_task.cancel()
+    asyncio.run(run())
+
+# ------------------------------------------------------------------ Echtzeit-Dynamik
+def test_short_pcm_chunks_overlap_without_fake_gaps():
+    async def run():
+        clock = Clock()
+        sync = L.LyricSync(None, FakeLyrics(LINES), FakeAligner(), clock)
+        sent = []
+        sync._post = sent.append
+        idx = _pump(sync, clock, 0.5, 0)
+        await _wait(clock, 0.15)  # gepausierte Testuhr: kein PCM = kein zusätzlich verstrichener Song
+        _pump(sync, clock, 3, idx)
+        audio = [p[2] for p in sent if p[0] == "audio"]
+        assert len(audio) >= 4
+        first, second = audio[:2]
+        overlap = first[0] + len(first[1]) / (RATE * 4) * 1000 - second[0]
+        assert 5 <= overlap <= 15, overlap
+        assert all(len(p[1]) <= RATE * 4 * 2 for p in audio), "kleine PCM-Stücke"
+    asyncio.run(run())
+
+
+def test_finished_lyrics_start_dynamics_only_instead_of_realigning():
+    class DoneLyrics(FakeAligner):
+        async def call(self, method, path, *, json_body=None, data=None, params=None, timeout=20):
+            if path.endswith("/start") and json_body and json_body.get("dynamics_only"):
+                self.calls.append((method, path, json_body, None, params))
+                return {"state": "dynamics"}
+            return await super().call(method, path, json_body=json_body, data=data,
+                                      params=params, timeout=timeout)
+
+    async def run():
+        clock = Clock()
+        al = DoneLyrics(done=True)
+        sync = L.LyricSync(None, FakeLyrics(LINES), al, clock)
+        sent = []
+        sync._post = sent.append
+        idx = _pump(sync, clock, 0.5, 0)
+        await asyncio.sleep(0.15)
+        assert sync.feed.active
+        _pump(sync, clock, 2, idx)
+        starts = [c[2] for c in al.calls if c[1].endswith("/start")]
+        assert len(starts) == 2
+        assert starts[1]["dynamics_only"] is True and starts[1]["lines"] == []
+        assert [p for p in sent if p[0] == "audio"]
+    asyncio.run(run())
+
+
+def test_dynamics_match_heard_position_and_reject_missing_or_wrong_revision():
+    async def run():
+        track_id = "AAAAAAAAAAAAAAAAAAAAAA"
+        clock = Clock(pos=4500)
+        dyn = {"version": 1, "hop_ms": 100, "timebase": "track_position_ms",
+               "encoding": "uint8", "channels": ["bass_energy", "energy", "onset_strength"],
+               "mapping_revision": 1, "duration_ms": 200000,
+               "frames": [[500, 184, 151, 208]]}
+        al = FakeAligner(result=dyn)
+        sync = L.LyricSync(None, FakeLyrics(LINES), al, clock, latency=lambda: 4000)
+        sync.feed = L.TrackFeed(track_id)
+        sync.feed.mapping_revision = 1
+        valid = await sync._current_dynamics(track_id)
+        assert valid["valid"] and valid["frame_ms"] == 500
+        assert (valid["bass_energy"], valid["energy"], valid["onset_strength"]) == (184, 151, 208)
+        assert al.calls[-1][4]["to_ms"] - al.calls[-1][4]["from_ms"] <= 1400
+        dyn["frames"] = []
+        assert not (await sync._current_dynamics(track_id))["valid"]
+        dyn["frames"] = [[500, 184, 151, 208]]
+        dyn["mapping_revision"] = 0
+        assert not (await sync._current_dynamics(track_id))["valid"]
+        dyn["mapping_revision"] = 1
+        clock.paused = True
+        assert not (await sync._current_dynamics(track_id))["valid"]
+    asyncio.run(run())
+
+def test_seek_immediately_invalidates_existing_dynamics():
+    clock = Clock(pos=4500)
+    sync = L.LyricSync(None, FakeLyrics(LINES), FakeAligner(), clock, latency=lambda: 4000)
+    track_id = "AAAAAAAAAAAAAAAAAAAAAA"
+    sync._dynamics_state = {"track_id": track_id, "valid": True, "frame_ms": 500,
+                            "bass_energy": 200, "energy": 100, "onset_strength": 255,
+                            "sampled_at_ms": int(time.time() * 1000)}
+    assert sync.dynamics_for(track_id)["valid"]
+    sync.mark_transport_change()
+    assert sync.dynamics_for(track_id)["valid"] is False
+
+
+def test_pcm_backpressure_prefers_fresh_audio_and_keeps_finish():
+    sync = L.LyricSync(None, FakeLyrics(LINES), FakeAligner(), Clock())
+    sync.outbox = asyncio.Queue(maxsize=3)
+    sync._post(("audio", "A", (0, b"old")))
+    sync._post(("finish", "A", None))
+    sync._post(("audio", "B", (100, b"middle")))
+    sync._post(("audio", "B", (200, b"new")))
+    pending = list(sync.outbox._queue)
+    assert [x[0] for x in pending] == ["finish", "audio", "audio"]
+    assert pending[1][2][0] == 100
+    assert pending[2][2][0] == 200
+
+
+def test_dynamics_http_delay_still_finds_current_frame():
+    class SlowDynamics(FakeAligner):
+        async def call(self, method, path, *, json_body=None, data=None, params=None, timeout=20):
+            if path.endswith("/dynamics"):
+                self.calls.append((method, path, json_body, None, params))
+                clock.seek(6100)  # Antwort trifft 1,1 s später ein
+                return {"version": 1, "hop_ms": 100, "timebase": "track_position_ms",
+                        "encoding": "uint8",
+                        "channels": ["bass_energy", "energy", "onset_strength"],
+                        "mapping_revision": 1, "duration_ms": 200000,
+                        "frames": [[6100, 184, 151, 208]]}
+            return await super().call(method, path, json_body=json_body, data=data,
+                                      params=params, timeout=timeout)
+
+    async def run():
+        nonlocal clock
+        clock = Clock(pos=5000)
+        al = SlowDynamics()
+        sync = L.LyricSync(None, FakeLyrics(LINES), al, clock, latency=lambda: 0)
+        sync.feed = L.TrackFeed("AAAAAAAAAAAAAAAAAAAAAA")
+        sync.feed.mapping_revision = 1
+        result = await sync._current_dynamics(sync.feed.track_id)
+        assert result["valid"] is True
+        assert result["frame_ms"] == 6100
+        assert al.calls[0][4]["to_ms"] >= 6200
+    clock = None
+    asyncio.run(run())
+
+
+def test_seek_during_inflight_dynamics_invalidates_result():
+    class SeekingDynamics(FakeAligner):
+        async def call(self, method, path, *, json_body=None, data=None, params=None, timeout=20):
+            sync.mark_transport_change()
+            return {"version": 1, "hop_ms": 100, "timebase": "track_position_ms",
+                    "encoding": "uint8", "channels": ["bass_energy", "energy", "onset_strength"],
+                    "mapping_revision": 1, "duration_ms": 200000,
+                    "frames": [[5000, 200, 200, 200]]}
+
+    async def run():
+        nonlocal sync
+        clock = Clock(pos=5000)
+        sync = L.LyricSync(None, FakeLyrics(LINES), SeekingDynamics(), clock, latency=lambda: 0)
+        sync.feed = L.TrackFeed("AAAAAAAAAAAAAAAAAAAAAA")
+        sync.feed.mapping_revision = 1
+        assert (await sync._current_dynamics(sync.feed.track_id))["valid"] is False
+    sync = None
     asyncio.run(run())

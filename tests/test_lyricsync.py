@@ -654,3 +654,65 @@ def test_seek_immediately_invalidates_existing_dynamics():
     assert sync.dynamics_for(track_id)["valid"]
     sync.mark_transport_change()
     assert sync.dynamics_for(track_id)["valid"] is False
+
+
+def test_pcm_backpressure_prefers_fresh_audio_and_keeps_finish():
+    sync = L.LyricSync(None, FakeLyrics(LINES), FakeAligner(), Clock())
+    sync.outbox = asyncio.Queue(maxsize=3)
+    sync._post(("audio", "A", (0, b"old")))
+    sync._post(("finish", "A", None))
+    sync._post(("audio", "B", (100, b"middle")))
+    sync._post(("audio", "B", (200, b"new")))
+    pending = list(sync.outbox._queue)
+    assert [x[0] for x in pending] == ["finish", "audio", "audio"]
+    assert pending[1][2][0] == 100
+    assert pending[2][2][0] == 200
+
+
+def test_dynamics_http_delay_still_finds_current_frame():
+    class SlowDynamics(FakeAligner):
+        async def call(self, method, path, *, json_body=None, data=None, params=None, timeout=20):
+            if path.endswith("/dynamics"):
+                self.calls.append((method, path, json_body, None, params))
+                clock.seek(6100)  # Antwort trifft 1,1 s später ein
+                return {"version": 1, "hop_ms": 100, "timebase": "track_position_ms",
+                        "encoding": "uint8",
+                        "channels": ["bass_energy", "energy", "onset_strength"],
+                        "mapping_revision": 1, "duration_ms": 200000,
+                        "frames": [[6100, 184, 151, 208]]}
+            return await super().call(method, path, json_body=json_body, data=data,
+                                      params=params, timeout=timeout)
+
+    async def run():
+        nonlocal clock
+        clock = Clock(pos=5000)
+        al = SlowDynamics()
+        sync = L.LyricSync(None, FakeLyrics(LINES), al, clock, latency=lambda: 0)
+        sync.feed = L.TrackFeed("AAAAAAAAAAAAAAAAAAAAAA")
+        sync.feed.mapping_revision = 1
+        result = await sync._current_dynamics(sync.feed.track_id)
+        assert result["valid"] is True
+        assert result["frame_ms"] == 6100
+        assert al.calls[0][4]["to_ms"] >= 6200
+    clock = None
+    asyncio.run(run())
+
+
+def test_seek_during_inflight_dynamics_invalidates_result():
+    class SeekingDynamics(FakeAligner):
+        async def call(self, method, path, *, json_body=None, data=None, params=None, timeout=20):
+            sync.mark_transport_change()
+            return {"version": 1, "hop_ms": 100, "timebase": "track_position_ms",
+                    "encoding": "uint8", "channels": ["bass_energy", "energy", "onset_strength"],
+                    "mapping_revision": 1, "duration_ms": 200000,
+                    "frames": [[5000, 200, 200, 200]]}
+
+    async def run():
+        nonlocal sync
+        clock = Clock(pos=5000)
+        sync = L.LyricSync(None, FakeLyrics(LINES), SeekingDynamics(), clock, latency=lambda: 0)
+        sync.feed = L.TrackFeed("AAAAAAAAAAAAAAAAAAAAAA")
+        sync.feed.mapping_revision = 1
+        assert (await sync._current_dynamics(sync.feed.track_id))["valid"] is False
+    sync = None
+    asyncio.run(run())

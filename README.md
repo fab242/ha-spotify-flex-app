@@ -19,6 +19,15 @@ Spotify ──► go-librespot (Connect-Empfänger, Geräte-Code-Login)
 Oberfläche ─────┘ (aiohttp-Backend: Web-API, Empfänger, Lautsprecher)
 ```
 
+
+## Musikdynamik für Home Flex (ab 1.17.6)
+
+Während normaler Spotify-Wiedergabe sendet die App 44,1-kHz-Stereo-PCM in ca. 500-ms-Stücken an den konfigurierten flex-lyrics-aligner (Version 1.5.0 oder neuer). Der Aligner liefert Zeitfenster von maximal 1,4 s via `GET /tracks/{id}/dynamics?from_ms=...&to_ms=...`; die App gleicht die Frames mit der um die gemessene Audiolatenz korrigierten, **hörbaren** Titelposition ab. Nur vollständige 100-ms-Frames mit `version=1`, `hop_ms=100`, `timebase=track_position_ms`, `encoding=uint8`, passenden Kanälen, Titeldauer und `mapping_revision` gelten. Frühere fertig analysierte Titel erfassen fehlende Dynamik mit `dynamics_only: true` beim nächsten regulären Abspielen, ohne Lyrics oder Takt neu zu berechnen. Der bestehende Playlist-Filter bleibt aktiv.
+
+Die WebSocket-Nachricht `{"type":"dynamics","data":{...}}` und das Feld `player.track.dynamics` liefern lediglich `track_id`, `valid`, `frame_ms`, `bass_energy`, `energy`, `onset_strength` und `sampled_at_ms`, nicht die gesamte Kurve. Die drei Werte sind Integer zwischen 0 und 255. Fehlende Frames, Pause, Seek, Trackwechsel, falsche Zeitbasis und Aligner-Ausfall erzeugen `valid=false`; die Messwerte sind dann `null` statt künstlicher Stille. Nach etwa einer Sekunde ohne gültigen Push verwirft auch die HA-Integration die Messwerte.
+
+Am Hauptplayer `media_player.spotify_flex_player` sind die Recorder-ausgenommenen Attribute `dynamics_valid`, `dynamics_track_id`, `dynamics_frame_ms`, `dynamics_bass_energy`, `dynamics_energy` und `dynamics_onset_strength` verfügbar. Es gibt bewusst keine neuen Entitäten, keine automatische Ringsteuerung und keine garantierte akustische Millisekunden-Genauigkeit. Die Ringanbindung in `fab242/HomeAssistant` bleibt separat.
+
 ## Entwicklung
 
 ```bash

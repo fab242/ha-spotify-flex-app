@@ -821,11 +821,11 @@ class LyricSync:
         heard, duration = pos
         generation = self._transport_generation
         frame = heard // 100 * 100
-        # 1,9 s erlauben eine langsame HTTP-Antwort (bis 1,5 s) ohne
-        # versehentlich aus dem abgefragten 10-s-Maximalfenster zu laufen.
+        # Maximal 1,4 s abfragen: 200 ms vor dem aktuellen Frame und
+        # 1,2 s Vorschau fuer verzoegerte HTTP-Antworten.
         res = await self.aligner.call("GET", f"/tracks/{track_id}/dynamics",
                                       params={"from_ms": max(0, frame - 200),
-                                              "to_ms": min(duration, frame + 1900)}, timeout=1.5)
+                                              "to_ms": min(duration, frame + 1200)}, timeout=1.5)
         pos = self._heard_ms(track_id)  # HTTP-Laufzeit mitberücksichtigen
         if (generation != self._transport_generation or pos is None or
                 pos[1] != duration or not isinstance(res, dict)):

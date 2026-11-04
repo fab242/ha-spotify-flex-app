@@ -502,6 +502,7 @@ class LyricSync:
         self._dynamics_state: dict | None = None
         self.diag: OrderedDict[str, dict] = OrderedDict()   # Zeitzuordnung je Titel (zur Fehlersuche)
         self._time_discontinuity_ns = 0                 # Seek/Titelwechsel: alte FIFO-Blöcke verwerfen
+        self._transport_generation = 0                 # In-flight Dynamics-HTTP-Antworten entwerten
         self.lyrics = lyrics
         self.playlists = playlists                    # gesetzt: nur Titel aus eigenen Playlists analysieren
         self.aligner = aligner
@@ -605,6 +606,8 @@ class LyricSync:
     def mark_transport_change(self) -> None:
         """Bei Seek/Titelwechsel keine davor aufgenommenen FIFO-Blöcke dem neuen Abschnitt zuweisen."""
         self._time_discontinuity_ns = time.monotonic_ns()
+        self._transport_generation += 1
+        self._dynamics_state = None
 
     def _now_position(self, captured_ns: int | None = None) -> tuple[str | None, float | None]:
         st, at = self.status()
@@ -790,12 +793,14 @@ class LyricSync:
         if pos is None:
             return blank
         heard, duration = pos
+        generation = self._transport_generation
         frame = heard // 100 * 100
         res = await self.aligner.call("GET", f"/tracks/{track_id}/dynamics",
                                       params={"from_ms": max(0, frame - 200),
                                               "to_ms": min(duration, frame + 1200)}, timeout=1.5)
         pos = self._heard_ms(track_id)  # HTTP-Laufzeit mitberücksichtigen
-        if pos is None or pos[1] != duration or not isinstance(res, dict):
+        if (generation != self._transport_generation or pos is None or
+                pos[1] != duration or not isinstance(res, dict)):
             return blank
         frame = pos[0] // 100 * 100
         if (res.get("version") != 1 or res.get("hop_ms") != 100 or

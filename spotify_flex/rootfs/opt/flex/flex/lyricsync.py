@@ -522,7 +522,7 @@ class LyricSync:
         self._task: asyncio.Task | None = None
         self._sender: asyncio.Task | None = None
         self._indexer: asyncio.Task | None = None
-        self.outbox: asyncio.Queue = asyncio.Queue(maxsize=192)  # ~90 s bei 0,5-s-Stücken
+        self.outbox: asyncio.Queue = asyncio.Queue(maxsize=24)  # max. ~12 s; aktuelle Audioframes bevorzugen
 
     # ------------------------------------------------------------- Lebenszyklus
     def start(self) -> None:
@@ -563,10 +563,36 @@ class LyricSync:
                 _LOGGER.debug("Senden: %s", err)
 
     def _post(self, item: tuple) -> None:
+        """Bei Rückstau alte PCM-Daten statt aktueller Daten verwerfen.
+
+        Finish-/Steuernachrichten dürfen nicht durch neue Audioframes verdrängt
+        werden. Die Lücken bleiben beim Aligner unbekannt, nicht künstlich still.
+        """
         try:
             self.outbox.put_nowait(item)
+            return
         except asyncio.QueueFull:
-            _LOGGER.debug("Analyse kommt nicht hinterher – Stück verworfen")
+            pass
+        # Nur alte Audiopakete verwerfen; niemals ein wartendes 'finish'.
+        pending = []
+        removed = False
+        while True:
+            try:
+                old = self.outbox.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if old[0] == "audio" and not removed:
+                removed = True
+            else:
+                pending.append(old)
+        for old in pending:
+            self.outbox.put_nowait(old)
+        if removed:
+            self.outbox.put_nowait(item)
+        else:
+            _LOGGER.warning("Analyse-Warteschlange nur mit Steuerbefehlen belegt")
+        _LOGGER.debug("Analyse-Rückstau: altes PCM verworfen" if removed else
+                      "Analyse-Rückstau: aktuelles Paket verworfen")
 
     # ------------------------------------------------------------- Abzweig lesen
     async def _read_tap(self) -> None:
@@ -795,9 +821,11 @@ class LyricSync:
         heard, duration = pos
         generation = self._transport_generation
         frame = heard // 100 * 100
+        # 1,9 s erlauben eine langsame HTTP-Antwort (bis 1,5 s) ohne
+        # versehentlich aus dem abgefragten 10-s-Maximalfenster zu laufen.
         res = await self.aligner.call("GET", f"/tracks/{track_id}/dynamics",
                                       params={"from_ms": max(0, frame - 200),
-                                              "to_ms": min(duration, frame + 1200)}, timeout=1.5)
+                                              "to_ms": min(duration, frame + 1900)}, timeout=1.5)
         pos = self._heard_ms(track_id)  # HTTP-Laufzeit mitberücksichtigen
         if (generation != self._transport_generation or pos is None or
                 pos[1] != duration or not isinstance(res, dict)):

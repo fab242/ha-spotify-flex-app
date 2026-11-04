@@ -102,6 +102,7 @@ class App:
                                    AlignerClient(self.session, url, str(self.options.get("lyrics_aligner_token") or "")) if url else None,
                                    lambda: (self.status, self.status_at), no_lyrics_file="/data/lyrics_none_v2.json",
                                    latency=self.latency_ms,
+                                   dynamics_notify=lambda data: self.broadcast({"type": "dynamics", "data": data}),
                                    playlists=PlaylistIndex(self.api.playlist_snapshots, self.api.playlist_track_ids,
                                                            "/data/lyrics_playlists.json")
                                    if self.options.get("lyrics_only_playlists", True) is not False else None)
@@ -329,6 +330,8 @@ class App:
                 "duration_ms": track.get("duration"),
                 # Takt (Tempo, Taktstart in Titelposition, Vertrauen) aus dem Analyse-Container
                 "beats": self.lyricsync.beats_for((track.get("uri") or "").rpartition(":")[2])
+                if getattr(self, "lyricsync", None) else None,
+                "dynamics": self.lyricsync.dynamics_for((track.get("uri") or "").rpartition(":")[2])
                 if getattr(self, "lyricsync", None) else None,
                 "format": track.get("format"),
             }

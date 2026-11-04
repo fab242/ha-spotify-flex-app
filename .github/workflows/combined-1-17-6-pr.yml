@@ -1,0 +1,51 @@
+name: Spotify Flex 1.17.6 combined regression
+
+on:
+  pull_request:
+    paths:
+      - "spotify_flex/**"
+      - "tests/**"
+      - "tests_ha/**"
+      - "README.md"
+      - ".github/workflows/combined-1-17-6-pr.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python_pcm_autoplay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python and PCM test dependencies
+        run: python -m pip install pytest aiohttp numpy
+      - name: Run full Python suite including lyrics PCM and autoplay
+        run: python -m pytest -q tests
+      - name: Compile PCM equalizer with warnings as errors
+        run: cc -std=c11 -Wall -Wextra -Werror -o /tmp/flex-eq spotify_flex/eq/flexeq.c -lm
+
+  home_assistant:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Home Assistant test dependencies
+        run: python -m pip install pytest-homeassistant-custom-component
+      - name: Test HA integration and dynamics expiry
+        run: cd tests_ha && python -m pytest -q test_integration.py
+
+  javascript_syntax:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate app JavaScript syntax
+        run: node --check spotify_flex/rootfs/opt/flex/static/app.js

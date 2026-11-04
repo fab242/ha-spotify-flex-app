@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.17.6 (vorbereitet, nicht veröffentlicht)
+
+- Spotify Connect: `disable_autoplay: true` in der bei jedem App-Start erzeugten go-librespot-Konfiguration unterbindet automatische Empfehlungstitel nach Playlist-/Album-Ende; Playlist- und Titel-Wiederholung bleiben separat steuerbar. Der Receiver-Konfigurationswert bleibt bei Einstellungsänderungen erhalten.
+- Musikdynamik: 44,1-kHz-Stereo-PCM in etwa 500-ms-Stücken an flex-lyrics-aligner ab 1.5.0; Abfrage validierter 100-ms-Dynamikframes zur hörbaren Position über `GET /tracks/{id}/dynamics`. Fehlende oder veraltete Messungen werden als ungültig gemeldet.
+- App/WebSocket/HA-Integration: `player.track.dynamics` und `dynamics`-Push; am Player `dynamics_valid`, `dynamics_track_id`, `dynamics_frame_ms`, `dynamics_bass_energy`, `dynamics_energy` und `dynamics_onset_strength`, ohne Recorder-Verlauf. Keine automatische Ringsteuerung.
+- PCM-Übertragung: kürzere Pakete, Überlappung von 10 ms und Rückstauverhalten, das alte Audioframes zugunsten aktueller verwirft; Lyrics-/Playlist-Filter bleiben erhalten.
+- Voraussetzung für Dynamikdaten: laufender flex-lyrics-aligner >= 1.5.0; ohne passenden Dienst bleiben Dynamikwerte ungültig. Nach Aktualisierung der mitgelieferten HA-Integration kann ein HA-Neustart zum Laden des Python-Codes erforderlich sein.
+- Qualitätssicherung: Regressionstests für Lyrics/PCM, go-librespot-Autoplay und HA-Dynamik sowie JavaScript-Syntaxprüfung im kombinierten PR-Workflow. Echte Spotify-/AirPlay- und HA-Laufzeittests erst nach gesonderter Freigabe.
+
 ## 1.17.5
 
 - Abspielen: Antwortet der Spotify-Connect-Empfänger gar nicht, kommt nach 3 s eine klare Meldung statt nach 10 s „Empfänger nicht erreichbar (TimeoutError)“.

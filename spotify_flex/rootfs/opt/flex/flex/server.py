@@ -373,6 +373,15 @@ class App:
             "version": VERSION,
             "receiver": {"running": receiver_ok, "logged_in": logged_in or bool(self.status),
                          "auth_code": auth_code},
+            "receiver_diagnostics": {
+                # Local API/login status does not prove that Spotify's Dealer is responsive.
+                "local_api_reachable": receiver_ok,
+                "status_available": self.status is not None,
+                "login_state": "authenticated" if (logged_in or bool(self.status))
+                               else "pending" if auth_code else "unconfirmed",
+                "dealer_connection": "unverified",
+                "zeroconf_enabled": self.options.get("zeroconf", False) is True,
+            },
             "web": {"configured": self.auth.configured, "connected": self.auth.connected,
                     "redirect_uri": REDIRECT_URI},
             "player": self.player_view(),

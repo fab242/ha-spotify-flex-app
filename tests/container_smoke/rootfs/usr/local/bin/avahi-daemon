@@ -1,0 +1,11 @@
+#!/bin/sh
+# Test-only wrapper: real Avahi except for deliberately injected faults.
+mkdir -p /run/smoke
+touch /run/smoke/avahi_invoked
+case "${SMOKE_AVAHI_MODE:-normal}" in
+  normal) ;;
+  delayed) sleep 3 ;;
+  absent) exec sleep 3600 ;;
+  *) echo "invalid SMOKE_AVAHI_MODE" >&2; exit 2 ;;
+esac
+exec /usr/sbin/avahi-daemon "$@"

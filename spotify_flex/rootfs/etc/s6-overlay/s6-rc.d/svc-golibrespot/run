@@ -1,4 +1,8 @@
 #!/command/with-contenv bash
 # Spotify Connect receiver; PCM goes into the OwnTone pipe /music/spotify.
+# The Avahi backend is required only when Spotify Zeroconf is enabled.
+if grep -Eq '^[[:space:]]*zeroconf_enabled:[[:space:]]*true([[:space:]]|$)' /config/go-librespot/config.yml; then
+    if ! /bin/sh /opt/flex/wait-service-ready avahi 30; then exit 1; fi
+fi
 export HOME=/config/go-librespot
 exec /usr/bin/go-librespot --config_dir /config/go-librespot

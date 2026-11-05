@@ -122,6 +122,13 @@ def test_backend_flow(tmp_path, monkeypatch):
                 async with s.get(base + "api/state") as r:
                     st = await r.json()
                 assert st["receiver"]["logged_in"] is True
+                assert st["receiver_diagnostics"] == {
+                    "local_api_reachable": True,
+                    "status_available": True,
+                    "login_state": "authenticated",
+                    "dealer_connection": "unverified",
+                    "zeroconf_enabled": False,
+                }
                 assert st["web"] == {"configured": True, "connected": False, "redirect_uri": "http://127.0.0.1:8765/callback"}
                 assert st["player"]["track"]["name"] == "Closer" and st["player"]["playing"] is True
                 assert [o["name"] for o in st["speakers"]] == ["Badezimmer", "HomePod Links"]  # fifo hidden

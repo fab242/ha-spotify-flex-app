@@ -1,3 +1,4 @@
 #!/command/with-contenv bash
-until [ -S /run/dbus/system_bus_socket ]; do sleep 0.5; done
+# Wait for the D-Bus daemon to answer methods, not merely create its socket.
+if ! /bin/sh /opt/flex/wait-service-ready dbus 30; then exit 1; fi
 exec avahi-daemon --no-chroot --no-drop-root -f /etc/avahi/flex-avahi.conf

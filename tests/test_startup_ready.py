@@ -18,7 +18,7 @@ def fake_bus(tmp_path, *, failures=0):
         'n=0; [ ! -f "$FLEX_TEST_COUNTER" ] || n=$(cat "$FLEX_TEST_COUNTER")\n'
         'n=$((n + 1)); echo "$n" > "$FLEX_TEST_COUNTER"\n'
         'printf "%s\\n" "$*" >> "$FLEX_TEST_ARGS"\n'
-        '[ "$n" -gt "$FLEX_TEST_FAIL_BEFORE" ]\n'
+        '[ "$n" -gt "$FLEX_TEST_FAIL_BEFORE" ] && printf "int32 %s\\n" "$FLEX_TEST_STATE"\n'
     )
     dbus_send.chmod(0o755)
     sleep = bindir / "sleep"
@@ -30,6 +30,7 @@ def fake_bus(tmp_path, *, failures=0):
         FLEX_TEST_COUNTER=str(tmp_path / "counter"),
         FLEX_TEST_ARGS=str(tmp_path / "arguments"),
         FLEX_TEST_FAIL_BEFORE=str(failures),
+        FLEX_TEST_STATE="2",
         FLEX_AVAHI_SOCKET=str(tmp_path / "avahi.sock"),
     )
     return env
@@ -69,6 +70,18 @@ def test_avahi_gate_requires_socket_and_registered_dbus_service(tmp_path):
         result = gate("avahi", 2, env)
         assert result.returncode == 0, result.stderr
     assert "org.freedesktop.Avahi.Server.GetState" in (tmp_path / "arguments").read_text()
+
+
+def test_avahi_gate_waits_for_running_state(tmp_path):
+    env = fake_bus(tmp_path)
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.bind(env["FLEX_AVAHI_SOCKET"])
+        env["FLEX_TEST_STATE"] = "1"  # REGISTERING is not ready.
+        result = gate("avahi", 2, env)
+        assert result.returncode == 1
+        env["FLEX_TEST_STATE"] = "2"  # RUNNING
+        result = gate("avahi", 1, env)
+        assert result.returncode == 0, result.stderr
 
 
 def test_gate_times_out_and_rejects_invalid_arguments(tmp_path):

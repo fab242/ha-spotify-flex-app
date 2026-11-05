@@ -20,7 +20,7 @@ fi
 attempt=0
 while [ "$attempt" -lt "$attempts" ]; do
     if [ "$target" = dbus ]; then
-        if dbus-send --system --print-reply --dest=org.freedesktop.DBus \
+        if dbus-send --system --print-reply --reply-timeout=500 --dest=org.freedesktop.DBus \
             / org.freedesktop.DBus.ListNames >/dev/null 2>&1; then
             echo "[spotify-flex] D-Bus service ready"
             exit 0
@@ -29,7 +29,7 @@ while [ "$attempt" -lt "$attempts" ]; do
         if [ -S "${FLEX_AVAHI_SOCKET:-/run/avahi-daemon/socket}" ]; then
             # A D-Bus reply can arrive while Avahi is still REGISTERING.
             # GetState returns AvahiServerState; RUNNING is enum value 2.
-            state=$(dbus-send --system --print-reply --dest=org.freedesktop.Avahi \
+            state=$(dbus-send --system --print-reply --reply-timeout=500 --dest=org.freedesktop.Avahi \
                 / org.freedesktop.Avahi.Server.GetState 2>/dev/null) || state=""
             if printf '%s\n' "$state" | grep -Eq '(^|[[:space:]])int32[[:space:]]+2([[:space:]]|$)'; then
                 echo "[spotify-flex] Avahi D-Bus service ready"
@@ -38,7 +38,7 @@ while [ "$attempt" -lt "$attempts" ]; do
         fi
     fi
     attempt=$((attempt + 1))
-    if [ "$attempt" -lt "$attempts" ]; then sleep 1; fi
+    if [ "$attempt" -lt "$attempts" ]; then sleep 0.5; fi
 done
 echo "[spotify-flex] ERROR: $target not ready after ${attempts}s" >&2
 exit 1

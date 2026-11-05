@@ -50,6 +50,7 @@ def test_dbus_gate_retries_until_method_call_succeeds(tmp_path):
     assert (tmp_path / "counter").read_text().strip() == "3"
     assert "org.freedesktop.DBus.ListNames" in (tmp_path / "arguments").read_text()
     assert "D-Bus service ready" in result.stdout
+    assert "--reply-timeout=500" in (tmp_path / "arguments").read_text()
 
 
 def test_avahi_gate_requires_socket_and_registered_dbus_service(tmp_path):

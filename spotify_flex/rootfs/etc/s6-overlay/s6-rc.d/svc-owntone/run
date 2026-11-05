@@ -1,3 +1,4 @@
 #!/command/with-contenv bash
-until [ -S /run/avahi-daemon/socket ]; do sleep 0.5; done
+# OwnTone needs Avahi's registered D-Bus service for AirPlay discovery.
+if ! /bin/sh /opt/flex/wait-service-ready avahi 30; then exit 1; fi
 exec /usr/sbin/owntone -f -c /config/owntone/owntone.conf -P /run/owntone.pid

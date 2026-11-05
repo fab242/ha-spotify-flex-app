@@ -1,0 +1,40 @@
+#!/bin/sh
+# Bounded, read-only D-Bus readiness gate for the Spotify Flex s6 services.
+# A socket file alone does not prove that its D-Bus service is registered.
+set -eu
+
+target="${1:-}"
+attempts="${2:-30}"
+case "$target" in
+    dbus|avahi) ;;
+    *) echo "[spotify-flex] invalid readiness target" >&2; exit 2 ;;
+esac
+case "$attempts" in
+    ""|*[!0-9]*) echo "[spotify-flex] invalid readiness timeout" >&2; exit 2 ;;
+esac
+if [ "$attempts" -lt 1 ] || [ "$attempts" -gt 60 ]; then
+    echo "[spotify-flex] readiness timeout must be between 1 and 60 seconds" >&2
+    exit 2
+fi
+
+attempt=0
+while [ "$attempt" -lt "$attempts" ]; do
+    if [ "$target" = dbus ]; then
+        if dbus-send --system --print-reply --dest=org.freedesktop.DBus \
+            / org.freedesktop.DBus.ListNames >/dev/null 2>&1; then
+            echo "[spotify-flex] D-Bus service ready"
+            exit 0
+        fi
+    else
+        if [ -S "${FLEX_AVAHI_SOCKET:-/run/avahi-daemon/socket}" ] && \
+            dbus-send --system --print-reply --dest=org.freedesktop.Avahi \
+            / org.freedesktop.Avahi.Server.GetState >/dev/null 2>&1; then
+            echo "[spotify-flex] Avahi D-Bus service ready"
+            exit 0
+        fi
+    fi
+    attempt=$((attempt + 1))
+    if [ "$attempt" -lt "$attempts" ]; then sleep 1; fi
+done
+echo "[spotify-flex] ERROR: $target not ready after ${attempts}s" >&2
+exit 1

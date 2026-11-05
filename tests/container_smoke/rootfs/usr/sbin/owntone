@@ -1,0 +1,8 @@
+#!/bin/sh
+# Test stand-in: preserve original svc-owntone/run gating; never stream audio.
+mkdir -p /run/smoke
+if /bin/sh /opt/flex/wait-service-ready avahi 1 >/dev/null 2>&1; then
+  touch /run/smoke/owntone_avahi_running
+fi
+touch /run/smoke/owntone_started
+exec sleep 3600

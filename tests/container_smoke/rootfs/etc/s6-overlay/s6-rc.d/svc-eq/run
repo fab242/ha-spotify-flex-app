@@ -1,0 +1,3 @@
+#!/command/with-contenv sh
+# Do not open audio FIFOs during startup-order tests.
+exec sleep 3600

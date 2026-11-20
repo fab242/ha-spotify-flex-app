@@ -1,14 +1,16 @@
-ARG BUILD_FROM=ghcr.io/home-assistant/base:3.22
+ARG BUILD_ARCH
 
 # =============================================================================
 # Build stage: OwnTone (AirPlay 2 sender) + go-librespot (Spotify Connect)
 # Same Alpine release as the runtime image so shared-library versions match.
 # =============================================================================
-FROM golang:1.25-alpine3.22 AS build
+# golang:1.25-alpine3.22 (multi-arch index), pinned by digest
+FROM docker.io/library/golang@sha256:65b4400aee0927412e9ed791a11893273a49d55df24841f7599660fb80dae464 AS build
 
 ARG OWNTONE_VERSION=29.3
 ARG OWNTONE_SHA256=aa0cbfc5651aa65776a8bd2112c9e0a904b2185c837900d3f6494b9ec6e8c547
-ARG GLR_VERSION=v0.9.1
+# go-librespot v0.9.1, pinned by commit
+ARG GLR_COMMIT=0bfba4ff247e6bea2c27df9954053ca454a06df5
 
 RUN apk add --no-cache \
       build-base pkgconf gperf bison flex git curl xz pax-utils \
@@ -35,8 +37,11 @@ RUN curl -fsSL -o /tmp/owntone.tar.xz \
  && mkdir -p /out/usr/share/owntone/htdocs
 
 # --- go-librespot -------------------------------------------------------------
-RUN git clone --depth 1 --branch "${GLR_VERSION}" https://github.com/devgianlu/go-librespot /src/go-librespot \
+RUN git init -q /src/go-librespot \
  && cd /src/go-librespot \
+ && git fetch -q --depth 1 https://github.com/devgianlu/go-librespot "${GLR_COMMIT}" \
+ && git -c advice.detachedHead=false checkout -q FETCH_HEAD \
+ && test "$(git rev-parse HEAD)" = "${GLR_COMMIT}" \
  && CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o /out/usr/bin/go-librespot ./cmd/daemon
 
 # --- flex-eq: 6-band equalizer between go-librespot and OwnTone -----------------
@@ -51,9 +56,11 @@ RUN scanelf --needed --nobanner --format '%n#p' --recursive /out \
  && cat /runtime-deps.txt
 
 # =============================================================================
-# Runtime
+# Runtime: Home Assistant base 3.22 per architecture, pinned by digest (same pins as build.yaml)
 # =============================================================================
-FROM ${BUILD_FROM}
+FROM ghcr.io/home-assistant/aarch64-base@sha256:5f647e139079ca3d004d4e8e90495c1f77e97dcf533d0db4d62656ad66d8de1f AS base-aarch64
+FROM ghcr.io/home-assistant/amd64-base@sha256:1967b25b597a43fa46ce3eef5267b525e946d559d0b397c60af717dde15a2696 AS base-amd64
+FROM base-${BUILD_ARCH}
 
 COPY --from=build /runtime-deps.txt /tmp/runtime-deps.txt
 RUN apk add --no-cache python3 py3-aiohttp avahi dbus ffmpeg $(cat /tmp/runtime-deps.txt) \

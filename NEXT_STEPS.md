@@ -1,5 +1,12 @@
 # Nächste Schritte – Spotify Flex App
 
+## Aktuell offen (Stand 20.11.2026)
+- [ ] `dynamics_valid` prüfen: liefert flex-lyrics-aligner ≥ 1.5.0 Dynamikdaten für geladene Titel? (Fachauftrag, Repos ha-spotify-flex-app/flex-lyrics-aligner.)
+- [ ] HA-Hinweise `via_device`/`async_get_device` in `custom_components/spotify_flex_app/media_player.py` beheben (ab HA 2027.8 relevant; Fachauftrag).
+- [ ] `spotify_flex/CHANGELOG.md`: Abschnitt 1.17.6 mit dem nächsten Release auf „veröffentlicht“ ändern.
+- [ ] Nächste Version: Auslieferung über Auftrags-PR im MCP-Repo (`ops/jobs/ha-spotify-flex-app.json`) und HA-App-Ausführer; danach HA-Neustart.
+- Alle folgenden Abschnitte sind **historisch** (Oktober 2026) und größtenteils erledigt oder durch 1.17.6 überholt.
+
 - [ ] Diesen Einrichtungs-PR überprüfen und nach Freigabe mergen.
 - [ ] Fachliche Ziele und aktuellen Arbeitsstand in `PROJECT.md` und `STATUS.md` ergänzen.
 - [ ] Schreibtest mit ChatGPT/Codex durchführen und PR/Commit prüfen.

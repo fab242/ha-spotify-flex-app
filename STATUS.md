@@ -1,6 +1,13 @@
 # Status – Spotify Flex App
 
-**Stand: 2026-10-24**
+**Stand: 2026-11-20**
+
+## Aktueller Stand (20.11.2026)
+- `main` = Release **1.17.6** (Quellcommit `eb7f7cb`): signiert über den Release-Workflow (`release.yml`, Release Contract v1), Tag `v1.17.6` per Deploy-Key; Rulesets `release-tags` und `main-protection` aktiv. Enthält Musikdynamik (`dynamics_*`-Attribute), Taktdaten und deaktiviertes Autoplay (`disable_autoplay: true`).
+- **Live in Home Assistant:** 1.17.6 per Bridge und HA-App-Ausführer installiert (Rollback-Probe auf 1.17.4 und erneute Installation belegt); Wiedergabe, HomePods und Liedtext bestätigt. Die HA-Integration lädt nach Install/Rollback erst nach einem HA-Neustart.
+- Die früheren Arbeitsbranches PR #12 (Dynamik), #7 (Autoplay) und #3 (Anzeigeabsicherung) sind überholt und geschlossen (nichts davon fehlt in `main`).
+- **Offen:** `dynamics_valid` blieb bisher `false` (Voraussetzung flex-lyrics-aligner ≥ 1.5.0 prüfen); HA-Hinweise `via_device`/`async_get_device` in `custom_components/spotify_flex_app/media_player.py` (ab HA 2027.8 relevant); im `CHANGELOG.md` steht 1.17.6 noch als „vorbereitet, nicht veröffentlicht“ (mit dem nächsten Release korrigieren).
+- Diese Datei ist keine Live-Statusanzeige. Die folgenden Abschnitte sind **historische** Stände (Oktober 2026).
 
 ## Bestätigt
 - Projekt-Repository: `fab242/ha-spotify-flex-app`.

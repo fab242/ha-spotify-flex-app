@@ -5,7 +5,7 @@ ARG BUILD_ARCH
 # Same Alpine release as the runtime image so shared-library versions match.
 # =============================================================================
 # golang:1.25-alpine3.22 (multi-arch index), pinned by digest
-FROM docker.io/library/golang@sha256:GOLANG_DIGEST AS build
+FROM docker.io/library/golang@sha256:65b4400aee0927412e9ed791a11893273a49d55df24841f7599660fb80dae464 AS build
 
 ARG OWNTONE_VERSION=29.3
 ARG OWNTONE_SHA256=aa0cbfc5651aa65776a8bd2112c9e0a904b2185c837900d3f6494b9ec6e8c547
@@ -58,8 +58,8 @@ RUN scanelf --needed --nobanner --format '%n#p' --recursive /out \
 # =============================================================================
 # Runtime: Home Assistant base 3.22 per architecture, pinned by digest (same pins as build.yaml)
 # =============================================================================
-FROM ghcr.io/home-assistant/aarch64-base@sha256:AARCH64_DIGEST AS base-aarch64
-FROM ghcr.io/home-assistant/amd64-base@sha256:AMD64_DIGEST AS base-amd64
+FROM ghcr.io/home-assistant/aarch64-base@sha256:5f647e139079ca3d004d4e8e90495c1f77e97dcf533d0db4d62656ad66d8de1f AS base-aarch64
+FROM ghcr.io/home-assistant/amd64-base@sha256:1967b25b597a43fa46ce3eef5267b525e946d559d0b397c60af717dde15a2696 AS base-amd64
 FROM base-${BUILD_ARCH}
 
 COPY --from=build /runtime-deps.txt /tmp/runtime-deps.txt

@@ -1,0 +1,65 @@
+# Checks the image pins of the app (no secrets, read-only, no push).
+# 1. Every digest pinned in spotify_flex/Dockerfile and build.yaml must exist in its registry.
+#    The current digests of the source tags are printed for comparison (a newer tag is not an error).
+# 2. The real app Dockerfile builds for amd64 with BUILD_ARCH=amd64 (as the Supervisor would).
+name: Image pins and app build
+
+on:
+  pull_request:
+    paths:
+      - "spotify_flex/Dockerfile"
+      - "spotify_flex/build.yaml"
+      - "spotify_flex/eq/**"
+      - "spotify_flex/rootfs/**"
+      - ".github/workflows/image-pins.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Current digests of the source tags (information only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ref in ghcr.io/home-assistant/aarch64-base:3.22 ghcr.io/home-assistant/amd64-base:3.22 \
+                     docker.io/library/golang:1.25-alpine3.22; do
+            digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')
+            echo "TAG_DIGEST $ref $digest"
+          done
+      - name: Every pinned digest exists and pins agree between Dockerfile and build.yaml
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, re, subprocess, sys
+          docker = open("spotify_flex/Dockerfile").read()
+          build = json.load(open("spotify_flex/build.yaml"))["build_from"]
+          pins = re.findall(r"^FROM (\S+@sha256:[0-9a-f]{64})", docker, re.M)
+          stages = dict(re.findall(r"^FROM (\S+@sha256:[0-9a-f]{64}) AS base-(\w+)$", docker, re.M))
+          stages = {arch: image for image, arch in stages.items()}
+          if len(pins) != 3 or stages != build:
+              sys.exit("Dockerfile pins and build.yaml build_from differ")
+          for pin in pins:
+              subprocess.run(["docker", "buildx", "imagetools", "inspect", pin], check=True,
+                             stdout=subprocess.DEVNULL)
+              print("PIN_OK", pin)
+          PY
+
+  build-amd64:
+    needs: pins
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build the app image exactly from its folder (no push)
+        run: docker build --build-arg BUILD_ARCH=amd64 --tag spotify-flex-app:ci spotify_flex

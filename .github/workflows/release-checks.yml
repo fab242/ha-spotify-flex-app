@@ -1,0 +1,32 @@
+# Offline checks for the release tooling. No secrets, no OIDC, no network beyond pip.
+name: Release tooling checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  release-tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout without saved credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Download and verify the hash-locked wheels (needed for the signature tests)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip download --only-binary=:all: --require-hashes \
+            --dest wheelhouse -r requirements-release-signing.lock
+          python3 -m release_tools.cli check-wheelhouse \
+            --lock requirements-release-signing.lock --wheelhouse wheelhouse
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --no-index --find-links=wheelhouse \
+            --require-hashes --only-binary=:all: -r requirements-release-signing.lock
+      - name: Run offline release tests
+        shell: bash
+        run: .venv/bin/python -m unittest discover -s tests_release -t . -v

@@ -254,7 +254,7 @@ def test_version_numbers_match():
     import json
     import re
     root = Path(__file__).resolve().parents[1] / "spotify_flex"
-    app = re.search(r'^version: "([^"]+)"', (root / "config.yaml").read_text(), re.M).group(1)
+    app = json.loads((root / "config.yaml").read_text())["version"]  # strict JSON (executor contract)
     integ = root / "rootfs/opt/flex/integration/spotify_flex_app"
     consts = [re.search(r'^VERSION = "([^"]+)"', p.read_text(), re.M).group(1)
               for p in (root / "rootfs/opt/flex/flex/const.py", integ / "const.py")]

@@ -48,6 +48,15 @@ TS = re.compile(r"\[(\d+):(\d+(?:[.,]\d+)?)\]")
 WTS = re.compile(r"<(\d+):(\d+(?:[.,]\d+)?)>")
 SPOTIFY_TRACK = re.compile(r"^spotify:track:([A-Za-z0-9]{8,40})$")
 SEEK_JUMP_MS = 1500
+DOWN_DELAYS = (2, 4, 8, 16, 30)          # s Pause nach aufeinanderfolgenden Ausfällen bei Start/Audio/Ende
+START_RETRY_DELAYS = (2, 4, 8, 16, 30)   # s zwischen Startversuchen, solange der Titel läuft
+MAX_START_ATTEMPTS = 40                  # danach (gut 15 min) aufgeben
+SEND_RETRY_DELAYS = (1, 3, 8)            # s zwischen erneuten Sendeversuchen eines Audiostücks
+MAX_SESSION_RESTARTS = 5                 # je Titel: Container neu gestartet / Sitzung verdrängt
+DYNAMICS_ERROR_PAUSE_S = 5.0
+OUTBOX_MAX = 120                         # ~60 s Audio, die eine kurze Störung überbrücken
+RETRY = "retry"
+SESSION_LOST = object()
 
 
 def parse_lrc(raw: str | None) -> list[dict]:
@@ -328,35 +337,56 @@ class Lyrics:
 
 
 class AlignerClient:
-    """HTTP-Zugang zum Analyse-Container. Fällt er aus, wird es eine Minute lang nicht erneut versucht."""
+    """HTTP-Zugang zum Analyse-Container.
+
+    Nur Ausfälle bei Befehlen (Start, Audio, Ende) führen zu einer kurzen, wachsenden Pause. Reine Abfragen
+    (Dynamik, Takt, Ergebnisse, Status) dürfen die Analyse nie abschalten, und eine abgelehnte Anfrage (4xx)
+    heißt: der Container ist erreichbar.
+    """
 
     def __init__(self, session: aiohttp.ClientSession, url: str, token: str = "") -> None:
         self._s = session
         self.url = url.rstrip("/")
         self._h = {"Authorization": f"Bearer {token}"} if token else {}
         self.down_until = 0.0
+        self.failures = 0
         self.last_error: str | None = None
+        self.last_status: int | None = None   # HTTP-Status der letzten Antwort, None = keine Antwort
 
     @property
     def available(self) -> bool:
         return bool(self.url) and time.monotonic() >= self.down_until
 
     async def call(self, method: str, path: str, *, json_body: Any = None, data: bytes | None = None,
-                   params: dict | None = None, timeout: float = 20) -> Any:
+                   params: dict | None = None, timeout: float = 20, missing: Any = None) -> Any:
+        command = method != "GET" and path != "/lookup"
+        status: int | None = None
         try:
             async with self._s.request(method, self.url + path, json=json_body, data=data, params=params,
                                        headers=self._h, timeout=aiohttp.ClientTimeout(total=timeout)) as r:
+                status = r.status
                 body = await r.json(content_type=None)
-                if r.status == 404:
-                    return None
-                if r.status >= 400:
-                    raise RuntimeError((body or {}).get("error") or f"HTTP {r.status}")
+                self.last_status = status
+                if status == 404:
+                    self.last_error = None
+                    return missing
+                if status >= 400:
+                    raise RuntimeError((body or {}).get("error") or f"HTTP {status}")
                 self.last_error = None
+                if command:
+                    self.failures, self.down_until = 0, 0.0
                 return body
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, RuntimeError) as err:
+            self.last_status = status
             self.last_error = f"{type(err).__name__}: {err}"
-            self.down_until = time.monotonic() + 60
-            _LOGGER.warning("Liedtext-Analyse nicht erreichbar (%s)", self.last_error)
+            if command and not (status is not None and 400 <= status < 500):
+                self.down_until = time.monotonic() + DOWN_DELAYS[min(self.failures, len(DOWN_DELAYS) - 1)]
+                self.failures += 1
+                _LOGGER.warning("Liedtext-Analyse nicht erreichbar (%s %s: %s)", method, path, self.last_error)
+            elif command:
+                _LOGGER.warning("Liedtext-Analyse lehnt ab (%s %s: %s)", method, path, self.last_error)
+            else:
+                _LOGGER.debug("Abfrage fehlgeschlagen (%s %s: %s)", method, path, self.last_error)
             return None
 
 
@@ -379,6 +409,8 @@ class TrackFeed:
         self.capture_ns: int | None = None             # Aufnahmezeit des jüngsten PCM-Blocks
         self.tap_age_ms = 0.0
         self.mapping_revision = 0                      # FXT3-Zeitbasis, 0 = altes FXT2
+        self.uri = f"spotify:track:{track_id}"
+        self.restarts = 0                              # verlorene Sitzungen dieses Titels
 
     @property
     def active(self) -> bool:
@@ -522,7 +554,9 @@ class LyricSync:
         self._task: asyncio.Task | None = None
         self._sender: asyncio.Task | None = None
         self._indexer: asyncio.Task | None = None
-        self.outbox: asyncio.Queue = asyncio.Queue(maxsize=24)  # max. ~12 s; aktuelle Audioframes bevorzugen
+        self.outbox: asyncio.Queue = asyncio.Queue(maxsize=OUTBOX_MAX)  # aktuelle Audioframes bevorzugen
+        self._starters: set[asyncio.Task] = set()
+        self._dynamics_pause_until = 0.0
 
     # ------------------------------------------------------------- Lebenszyklus
     def start(self) -> None:
@@ -543,7 +577,8 @@ class LyricSync:
             await asyncio.sleep(300)
 
     async def stop(self) -> None:
-        for task in (self._task, self._sender, self._indexer, self._beats_task, self._dynamics_task):
+        for task in (self._task, self._sender, self._indexer, self._beats_task, self._dynamics_task,
+                     *self._starters):
             if task:
                 task.cancel()
         self._task = self._sender = self._indexer = self._beats_task = self._dynamics_task = None
@@ -553,14 +588,86 @@ class LyricSync:
         while True:
             kind, track_id, payload = await self.outbox.get()
             try:
-                if kind == "audio":
-                    pos_ms, data = payload
-                    await self.aligner.call("POST", f"/tracks/{track_id}/audio", data=data,
-                                            params={"pos_ms": str(pos_ms)}, timeout=30)
-                elif kind == "finish":
-                    await self.aligner.call("POST", f"/tracks/{track_id}/finish")
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("Senden: %s", err)
+                await self._send(kind, track_id, payload)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Senden an die Liedtext-Analyse fehlgeschlagen")
+
+    async def _send(self, kind: str, track_id: str, payload: Any) -> None:
+        """Einen Befehl zustellen; kurze Ausfälle werden mit demselben Stück erneut versucht."""
+        for delay in (*SEND_RETRY_DELAYS, None):
+            if kind == "audio":
+                pos_ms, data = payload
+                result = await self.aligner.call("POST", f"/tracks/{track_id}/audio", data=data,
+                                                 params={"pos_ms": str(pos_ms)}, timeout=30,
+                                                 missing=SESSION_LOST)
+                if result is SESSION_LOST:
+                    self._session_lost(track_id, pos_ms, data)
+                    return
+            else:
+                result = await self.aligner.call("POST", f"/tracks/{track_id}/finish")
+            if result is not None:
+                return
+            status = getattr(self.aligner, "last_status", None)
+            if delay is None or (status is not None and status < 500):
+                break
+            await asyncio.sleep(delay)
+        _LOGGER.warning("Liedtext-Analyse: %s für %s konnte nicht gesendet werden", kind, track_id)
+
+    def _session_lost(self, track_id: str, pos_ms: int, data: bytes) -> None:
+        """Der Container kennt die laufende Sitzung nicht mehr (Neustart, verdrängt): neu starten."""
+        feed = self.feed
+        if feed is None or feed.track_id != track_id or feed.state == "off":
+            return
+        if feed.state == "active":
+            if feed.restarts >= MAX_SESSION_RESTARTS:
+                _LOGGER.warning("Liedtext-Analyse: Sitzung für %s mehrfach verloren, Titel wird übersprungen",
+                                track_id)
+                feed.state = "off"
+                return
+            feed.restarts += 1
+            _LOGGER.warning("Liedtext-Analyse: Sitzung für %s verloren, wird neu gestartet", track_id)
+            feed.state = "pending"
+            self._hold(feed, pos_ms, data)
+            self._launch(feed)
+        else:
+            self._hold(feed, pos_ms, data)
+
+    @staticmethod
+    def _hold(feed: TrackFeed, pos_ms: int, data: bytes) -> None:
+        if feed.held_bytes + len(data) <= MAX_HELD_BYTES:
+            feed.held.append((pos_ms, data))
+            feed.held_bytes += len(data)
+
+    def _launch(self, feed: TrackFeed) -> None:
+        task = asyncio.ensure_future(self._start_feed(feed))
+        self._starters.add(task)
+        task.add_done_callback(self._starters.discard)
+
+    async def _start_feed(self, feed: TrackFeed) -> None:
+        """Analyse starten und bei vorübergehenden Fehlern wiederholen, solange der Titel läuft."""
+        for attempt in range(MAX_START_ATTEMPTS):
+            if self.feed is not feed or feed.state != "pending":
+                return
+            if self.aligner.available:
+                begin = self._begin_dynamics if feed.track_id in self.skip else self._begin
+                if await begin(feed, feed.uri) != RETRY:
+                    return
+            await asyncio.sleep(START_RETRY_DELAYS[min(attempt, len(START_RETRY_DELAYS) - 1)])
+        if self.feed is feed and feed.state == "pending":
+            _LOGGER.warning("Liedtext-Analyse für %s nach %d Versuchen aufgegeben", feed.track_id,
+                            MAX_START_ATTEMPTS)
+            self._give_up(feed)
+
+    @staticmethod
+    def _give_up(feed: TrackFeed) -> None:
+        feed.state = "off"
+        feed.held.clear()
+        feed.held_bytes = 0
+
+    def _transient(self) -> bool:
+        """War der letzte Fehlschlag vorübergehend (keine Antwort oder 5xx) statt eine Ablehnung?"""
+        status = getattr(self.aligner, "last_status", None)
+        return status is None or status >= 500
 
     def _post(self, item: tuple) -> None:
         """Bei Rückstau alte PCM-Daten statt aktueller Daten verwerfen.
@@ -746,9 +853,8 @@ class LyricSync:
         feed.sent_ms += len(data) / FRAME_BYTES * 1000 / RATE
         if feed.state == "active":
             self._post(("audio", feed.track_id, (pos_ms, data)))
-        elif feed.state == "pending" and feed.held_bytes + len(data) <= MAX_HELD_BYTES:
-            feed.held.append((pos_ms, data))
-            feed.held_bytes += len(data)
+        elif feed.state == "pending":
+            self._hold(feed, pos_ms, data)
 
     def _switch(self, track_id: str, uri: str) -> None:
         old, self.feed = self.feed, TrackFeed(track_id)
@@ -756,17 +862,14 @@ class LyricSync:
             self._flush(old)
             if old.active:
                 self._post(("finish", old.track_id, None))
-        if self.aligner and self.aligner.available:
-            self._watch_beats(track_id)
+        self.feed.uri = uri
         if self.dynamics_notify:
             self._watch_dynamics(track_id)
-        if not (self.aligner and self.aligner.available):
+        if not self.aligner:
             self.feed.state = "off"
             return
-        if track_id in self.skip:
-            asyncio.ensure_future(self._begin_dynamics(self.feed, uri))
-        else:
-            asyncio.ensure_future(self._begin(self.feed, uri))
+        self._watch_beats(track_id)
+        self._launch(self.feed)
 
     # ------------------------------------------------------------- Dynamik
     @staticmethod
@@ -816,7 +919,7 @@ class LyricSync:
         if not feed or feed.track_id != track_id or not (self.aligner and self.aligner.available):
             return blank
         pos = self._heard_ms(track_id)
-        if pos is None:
+        if pos is None or time.monotonic() < self._dynamics_pause_until:
             return blank
         heard, duration = pos
         generation = self._transport_generation
@@ -826,6 +929,8 @@ class LyricSync:
         res = await self.aligner.call("GET", f"/tracks/{track_id}/dynamics",
                                       params={"from_ms": max(0, frame - 200),
                                               "to_ms": min(duration, frame + 1200)}, timeout=1.5)
+        if res is None and self.aligner.last_error:
+            self._dynamics_pause_until = time.monotonic() + DYNAMICS_ERROR_PAUSE_S
         pos = self._heard_ms(track_id)  # HTTP-Laufzeit mitberücksichtigen
         if (generation != self._transport_generation or pos is None or
                 pos[1] != duration or not isinstance(res, dict)):
@@ -882,7 +987,8 @@ class LyricSync:
         """Taktergebnis des laufenden Titels abholen, solange es sich noch verbessern kann."""
         try:
             for _ in range(BEATS_POLL_MAX):
-                res = await self.aligner.call("GET", f"/tracks/{track_id}", timeout=8)
+                res = (await self.aligner.call("GET", f"/tracks/{track_id}", timeout=8)
+                       if self.aligner.available else None)
                 b = (res or {}).get("beats")
                 if isinstance(b, dict) and b.get("bpm"):
                     self.beats[track_id] = {k: b.get(k) for k in ("bpm", "offset_ms", "confidence", "covered_ms")}
@@ -913,7 +1019,7 @@ class LyricSync:
         feed.held.clear()
         feed.held_bytes = 0
 
-    async def _begin_dynamics(self, feed: TrackFeed, uri: str, *, scope_checked: bool = False) -> None:
+    async def _begin_dynamics(self, feed: TrackFeed, uri: str, *, scope_checked: bool = False) -> str | None:
         """Nur fehlende Dynamik füllen; keine fertigen Lyrics oder Beats neu berechnen."""
         st, _ = self.status()
         track = (st or {}).get("track") or {}
@@ -929,15 +1035,16 @@ class LyricSync:
                 "dynamics_only": True, "mapping_revision": feed.mapping_revision})
             if started and started.get("state") in ("dynamics", "running"):
                 self._activate(feed)
+            elif started is None and self._transient():
+                return RETRY
             else:
-                feed.state = "off"
-                feed.held.clear()
-                feed.held_bytes = 0
+                self._give_up(feed)
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Dynamik-Erfassung konnte nicht starten")
-            feed.state = "off"
+            return RETRY
+        return None
 
-    async def _begin(self, feed: TrackFeed, uri: str) -> None:
+    async def _begin(self, feed: TrackFeed, uri: str) -> str | None:
         """Liedtext holen und die Analyse starten; bis dahin angekommenes Audio nachreichen."""
         st, _ = self.status()
         track = (st or {}).get("track") or {}
@@ -958,26 +1065,30 @@ class LyricSync:
                 started = await self.aligner.call("POST", f"/tracks/{feed.track_id}/start", json_body={
                     "duration_ms": int(track.get("duration") or 0), "lines": [], "beats_only": True,
                     "mapping_revision": feed.mapping_revision})
+                if started is None and self._transient():
+                    return RETRY
                 if not started or started.get("state") not in ("beats", "running", "done"):
                     self.skip.add(feed.track_id)
                     feed.state = "off"
-                    return
+                    return None
             else:
                 started = await self.aligner.call("POST", f"/tracks/{feed.track_id}/start", json_body={
                     "duration_ms": int(track.get("duration") or 0), "lines": send,
                     "mapping_revision": feed.mapping_revision})
             if not started:
-                feed.state = "off"
-                return
+                if self._transient():
+                    return RETRY
+                self._give_up(feed)
+                return None
             if started.get("state") == "done":
                 self.skip.add(feed.track_id)
-                await self._begin_dynamics(feed, uri, scope_checked=True)
-                return
+                return await self._begin_dynamics(feed, uri, scope_checked=True)
             self._activate(feed)
             _LOGGER.info("Liedtext-Analyse: %s (%s)", track.get("name"), feed.track_id)
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Liedtext-Analyse konnte nicht starten")
-            feed.state = "off"
+            return RETRY
+        return None
 
     def set_custom(self, uri: str, text: str) -> dict:
         """Eigenen Liedtext hinterlegen; der Titel wird beim nächsten Abspielen (neu) analysiert."""
@@ -1064,6 +1175,8 @@ class LyricSync:
             return out
         al = await self.aligner.call("GET", f"/tracks/{m.group(1)}", timeout=8)
         if not al:
+            if self.aligner.last_error:
+                out["analysis"] = "unreachable"
             return out
         if plain:   # eigener Text ohne Zeitstempel: Zeiten kommen erst aus der Analyse
             al_lines = al.get("lines") or []

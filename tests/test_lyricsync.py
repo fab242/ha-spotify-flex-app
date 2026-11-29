@@ -36,7 +36,7 @@ class FakeAligner:
     def __init__(self, done=False, result=None):
         self.calls, self.done, self.result = [], done, result
 
-    async def call(self, method, path, *, json_body=None, data=None, params=None, timeout=20):
+    async def call(self, method, path, *, json_body=None, data=None, params=None, timeout=20, missing=None):
         self.calls.append((method, path, json_body, len(data) if data else None, params))
         if path.endswith("/start"):
             return {"state": "done"} if self.done else {"state": "started"}
@@ -559,7 +559,8 @@ def test_old_container_without_beat_support_turns_feed_off():
         class Old(FakeAligner):
             async def call(self, method, path, *, json_body=None, data=None, params=None, timeout=20):
                 if path.endswith("/start") and json_body and json_body.get("beats_only"):
-                    return None                          # 1.4.x: „Kein Liedtext.“ -> Fehler
+                    self.last_status = 400
+                    return None                          # 1.4.x: „Kein Liedtext.“ -> Ablehnung
                 return await super().call(method, path, json_body=json_body, data=data, params=params,
                                           timeout=timeout)
         sync = L.LyricSync(None, FakeLyrics([]), Old(), clock)
@@ -715,4 +716,187 @@ def test_seek_during_inflight_dynamics_invalidates_result():
         sync.feed.mapping_revision = 1
         assert (await sync._current_dynamics(sync.feed.track_id))["valid"] is False
     sync = None
+    asyncio.run(run())
+
+
+# ------------------------------------------------------------------ Ausfälle: nichts darf dauerhaft abschalten
+import aiohttp
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+
+
+async def _real_client(handler):
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", handler)
+    server = TestServer(app)
+    await server.start_server()
+    session = aiohttp.ClientSession()
+    client = L.AlignerClient(session, str(server.make_url("")))
+
+    async def close():
+        await session.close()
+        await server.close()
+    return client, close
+
+
+def test_slow_dynamics_never_marks_aligner_down():
+    async def handler(request):
+        await asyncio.sleep(0.4)
+        return web.json_response({})
+
+    async def run():
+        client, close = await _real_client(handler)
+        assert await client.call("GET", "/tracks/T/dynamics", timeout=0.05) is None
+        available, error = client.available, client.last_error
+        await close()
+        assert available and error
+    asyncio.run(run())
+
+
+def test_rejected_request_does_not_block_but_server_error_backs_off_shortly():
+    async def handler(request):
+        status = 400 if request.path.endswith("/start") else 500
+        return web.json_response({"error": "nein"}, status=status)
+
+    async def run():
+        client, close = await _real_client(handler)
+        assert await client.call("POST", "/tracks/T/start", json_body={}) is None
+        after_400 = (client.available, client.last_status)
+        assert await client.call("POST", "/tracks/T/audio", data=b"x") is None
+        first = client.down_until - time.monotonic()
+        for _ in range(10):
+            await client.call("POST", "/tracks/T/audio", data=b"x")
+        longest = client.down_until - time.monotonic()
+        await close()
+        assert after_400 == (True, 400)
+        assert 0 < first <= 2.1 and longest <= 30.1
+    asyncio.run(run())
+
+
+def test_missing_session_is_distinguishable_from_failure():
+    async def handler(request):
+        return web.json_response({"error": "Keine laufende Analyse"}, status=404)
+
+    async def run():
+        client, close = await _real_client(handler)
+        gone = object()
+        assert await client.call("POST", "/tracks/T/audio", data=b"x", missing=gone) is gone
+        assert client.available and client.last_error is None
+        await close()
+    asyncio.run(run())
+
+
+class FlakyAligner(FakeAligner):
+    """Fällt bei den ersten ``fail_starts`` Startversuchen aus; Audio-Antworten sind vorgebbar."""
+
+    def __init__(self, fail_starts=0, audio_results=()):
+        super().__init__()
+        self.fail_starts, self.audio_results = fail_starts, list(audio_results)
+
+    async def call(self, method, path, *, json_body=None, data=None, params=None, timeout=20, missing=None):
+        res = await super().call(method, path, json_body=json_body, data=data, params=params, timeout=timeout)
+        if path.endswith("/start") and self.fail_starts:
+            self.fail_starts -= 1
+            return None
+        if path.endswith("/audio") and self.audio_results:
+            result = self.audio_results.pop(0)
+            return missing if result == "missing" else result
+        return res
+
+    def count(self, suffix):
+        return sum(c[1].endswith(suffix) for c in self.calls)
+
+
+def _fast_retries(monkeypatch):
+    monkeypatch.setattr(L, "START_RETRY_DELAYS", (0.05,), raising=False)
+    monkeypatch.setattr(L, "SEND_RETRY_DELAYS", (0.05, 0.05), raising=False)
+
+
+def test_failed_start_is_retried_and_held_audio_delivered(monkeypatch):
+    _fast_retries(monkeypatch)
+
+    async def run():
+        al = FlakyAligner(fail_starts=2)
+        clock = Clock()
+        sync = L.LyricSync(None, FakeLyrics(LINES), al, clock)
+        sent = []
+        sync._post = lambda item: sent.append(item)
+        _pump(sync, clock, 3.0, 0)
+        await asyncio.sleep(0.6)
+        assert al.count("/start") == 3 and sync.feed.state == "active"
+        assert [s for s in sent if s[0] == "audio"] and sent[0][2][0] < 100   # Anfang nicht verloren
+    asyncio.run(run())
+
+
+def test_aligner_down_at_track_change_is_started_later(monkeypatch):
+    _fast_retries(monkeypatch)
+
+    async def run():
+        al = FlakyAligner()
+        al.available = False
+        clock = Clock()
+        sync = L.LyricSync(None, FakeLyrics(LINES), al, clock)
+        sent = []
+        sync._post = lambda item: sent.append(item)
+        _pump(sync, clock, 3.0, 0)
+        await asyncio.sleep(0.2)
+        assert al.count("/start") == 0 and sync.feed.state == "pending"
+        al.available = True
+        await asyncio.sleep(0.4)
+        assert sync.feed.state == "active" and [s for s in sent if s[0] == "audio"]
+        if sync._beats_task:
+            sync._beats_task.cancel()
+    asyncio.run(run())
+
+
+def _run_sender(monkeypatch, al, seconds=8.0):
+    """Echte Sende-Warteschlange: Titel starten, Audio einspeisen, Ergebnis abwarten."""
+    _fast_retries(monkeypatch)
+
+    async def run():
+        clock = Clock()
+        sync = L.LyricSync(None, FakeLyrics(LINES), al, clock)
+        sender = asyncio.ensure_future(sync._send_loop())
+        idx = _pump(sync, clock, 0.3, 0)
+        await asyncio.sleep(0.15)
+        _pump(sync, clock, seconds, idx)
+        await asyncio.sleep(0.8)
+        state = sync.feed.state
+        sender.cancel()
+        if sync._beats_task:
+            sync._beats_task.cancel()
+        return state
+    return asyncio.run(run())
+
+
+def test_lost_session_is_started_again_and_the_chunk_resent(monkeypatch):
+    al = FlakyAligner(audio_results=["missing"])
+    assert _run_sender(monkeypatch, al) == "active"
+    positions = [c[4]["pos_ms"] for c in al.calls if c[1].endswith("/audio")]
+    assert al.count("/start") == 2
+    assert positions.count(positions[0]) == 2, positions
+
+
+def test_failed_audio_chunk_is_sent_again(monkeypatch):
+    al = FlakyAligner(audio_results=[None])
+    assert _run_sender(monkeypatch, al) == "active"
+    positions = [c[4]["pos_ms"] for c in al.calls if c[1].endswith("/audio")]
+    assert al.count("/start") == 1
+    assert positions[0] == positions[1], positions
+
+
+def test_failing_dynamics_are_not_hammered():
+    class Down(FakeAligner):
+        async def call(self, method, path, **kw):
+            self.calls.append((method, path, None, None, kw.get("params")))
+            self.last_error = "TimeoutError: "
+            return None
+
+    async def run():
+        al = Down()
+        sync = L.LyricSync(None, FakeLyrics(LINES), al, Clock(pos=5000), latency=lambda: 0)
+        sync.feed = L.TrackFeed("AAAAAAAAAAAAAAAAAAAAAA")
+        for _ in range(10):
+            await sync._current_dynamics(sync.feed.track_id)
+        assert len(al.calls) == 1
     asyncio.run(run())

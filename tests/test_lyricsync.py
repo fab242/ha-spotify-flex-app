@@ -900,3 +900,50 @@ def test_failing_dynamics_are_not_hammered():
             await sync._current_dynamics(sync.feed.track_id)
         assert len(al.calls) == 1
     asyncio.run(run())
+
+
+# --------------------------------------------------------------- Zeilenzeiten ohne Wortzeiten
+
+def _timed_lines(*times):
+    return [{"t": t, "text": f"Zeile {i}"} for i, t in enumerate(times)]
+
+
+def _line_times(lrclib_times, exact, **extra):
+    """for_track mit Wortzeiten für die in `exact` genannten Zeilen {index: Startzeit}."""
+    lines = _timed_lines(*lrclib_times)
+    res = {"lines": [{"t": l["t"], "text": l["text"],
+                      "words": [{"w": "Zeile", "s": exact[i], "e": exact[i] + 400}] if i in exact else None}
+                     for i, l in enumerate(lines)],
+           "aligned": len(exact), "total": len(lines), "complete": False, **extra}
+
+    async def run():
+        sync = L.LyricSync(None, FakeLyrics(lines), FakeAligner(result=res), Clock())
+        out = await sync.for_track("spotify:track:AAAAAAAAAAAAAAAAAAAAAA", "Lied", "Band", None, 200000)
+        return [l["t"] for l in out["lines"]]
+    return asyncio.run(run())
+
+
+def test_lines_without_words_follow_the_offset_of_neighbouring_exact_lines():
+    # Aufnahme liegt 6,2 s bzw. 6,6 s hinter lrclib
+    times = _line_times([10000, 15000, 20000, 25000], {0: 16200, 2: 26600}, offset_ms=6400)
+    assert times == [16200, 21400, 26600, 31600]
+
+
+def test_lines_without_words_use_track_offset_when_no_line_is_exact():
+    assert _line_times([10000, 15000], {}, offset_ms=6200) == [16200, 21200]
+    assert _line_times([10000, 15000], {}, offset_ms=None) == [10000, 15000]
+
+
+def test_line_times_keep_text_order_even_with_an_outlier():
+    times = _line_times([10000, 15000, 20000, 25000], {0: 19000, 2: 20500})
+    assert times == sorted(times) and len(set(times)) == 4
+    assert times[0] == 19000 and times[2] == 20500
+
+
+def test_early_unshifted_lines_never_become_negative():
+    assert min(_line_times([1000, 3000, 8000], {2: 3000})) >= 0
+
+
+def test_retimed_lines_are_not_shifted_again():
+    times = _line_times([16000, 21000, 26000], {0: 16200}, retimed=True, offset_ms=0)
+    assert times == [16200, 21000, 26000]

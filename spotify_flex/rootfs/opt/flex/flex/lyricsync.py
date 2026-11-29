@@ -390,6 +390,43 @@ class AlignerClient:
             return None
 
 
+def line_times(times: list[int], analysed: list[dict], offset_ms: int | None, shift: bool) -> list[int]:
+    """Zeilenzeiten auf die Zeitbasis der Wortzeiten (Aufnahme) bringen.
+
+    Zeilen mit Wortzeiten beginnen beim ersten Wort. Die übrigen werden um den Versatz der benachbarten
+    exakten Zeilen verschoben (ohne solche: Versatz des Titels). Textreihenfolge bleibt immer erhalten.
+    `shift=False`: `times` liegen schon auf der Zeitbasis der Aufnahme.
+    """
+    starts = {i: int(a["words"][0]["s"]) for i, a in enumerate(analysed) if a.get("words")}
+    if not starts and not (shift and offset_ms):
+        return list(times)
+    out: list[int] = []
+    prev = -1
+    for i, base in enumerate(times):
+        if i in starts:
+            t = starts[i]
+        else:
+            t = base
+            if shift:
+                before = max((k for k in starts if k < i), default=None)
+                after = min((k for k in starts if k > i), default=None)
+                near = [(times[k], starts[k] - times[k]) for k in (before, after) if k is not None]
+                if len(near) == 2:
+                    (t0, d0), (t1, d1) = near
+                    frac = min(1.0, max(0.0, (base - t0) / (t1 - t0))) if t1 != t0 else 0.5
+                    t = round(base + d0 + (d1 - d0) * frac)
+                elif near:
+                    t = base + near[0][1]
+                else:
+                    t = base + int(offset_ms or 0)
+            upcoming = next((starts[k] for k in sorted(starts) if k > i), None)
+            if upcoming is not None:
+                t = min(t, upcoming - 1)
+        prev = max(int(t), prev + 1, 0)
+        out.append(prev)
+    return out
+
+
 class TrackFeed:
     """Ein Titel, der gerade an den Container gestreamt wird."""
 
@@ -1198,6 +1235,10 @@ class LyricSync:
                 line["words"] = a["words"]
             if retimed:                                 # lrclib-Zeiten passten nicht zu dieser Fassung
                 line["t"] = int(a["t"])
+        times = line_times([int(l["t"]) for l in out["lines"]], al["lines"], al.get("offset_ms"),
+                           shift=not (retimed or plain))
+        for line, t in zip(out["lines"], times):
+            line["t"] = t
         good = exact_enough(al)
         out.update(aligned=al.get("aligned", 0), total=al.get("total", 0), exact=good, retimed=retimed,
                    analysis="done" if good else "unsure" if al.get("complete") else "running")

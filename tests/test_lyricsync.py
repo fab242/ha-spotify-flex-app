@@ -947,3 +947,18 @@ def test_early_unshifted_lines_never_become_negative():
 def test_retimed_lines_are_not_shifted_again():
     times = _line_times([16000, 21000, 26000], {0: 16200}, retimed=True, offset_ms=0)
     assert times == [16200, 21000, 26000]
+
+
+def test_long_held_audio_fits_into_the_real_send_queue(monkeypatch):
+    _fast_retries(monkeypatch)
+
+    async def run():
+        clock = Clock()
+        sync = L.LyricSync(None, FakeLyrics(LINES), FlakyAligner(), clock)
+        _pump(sync, clock, 80.0, 0)                  # Start steht noch aus, alles wird gepuffert
+        assert sync.feed.state == "pending" and len(sync.feed.held) > 120
+        await asyncio.sleep(0.2)
+        assert sync.feed.state == "active"
+        queued = [sync.outbox.get_nowait() for _ in range(sync.outbox.qsize())]
+        assert [q for q in queued if q[0] == "audio"][0][2][0] < 100     # Songanfang nicht verdrängt
+    asyncio.run(run())

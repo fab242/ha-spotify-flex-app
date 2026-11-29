@@ -54,7 +54,7 @@ MAX_START_ATTEMPTS = 40                  # danach (gut 15 min) aufgeben
 SEND_RETRY_DELAYS = (1, 3, 8)            # s zwischen erneuten Sendeversuchen eines Audiostücks
 MAX_SESSION_RESTARTS = 5                 # je Titel: Container neu gestartet / Sitzung verdrängt
 DYNAMICS_ERROR_PAUSE_S = 5.0
-OUTBOX_MAX = 120                         # ~60 s Audio, die eine kurze Störung überbrücken
+OUTBOX_MAX = 240                         # ~120 s Audio (~21 MB): fasst den ganzen Startpuffer (90 s) mit Reserve
 RETRY = "retry"
 SESSION_LOST = object()
 

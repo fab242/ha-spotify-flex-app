@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import math
 import statistics
 import struct
@@ -511,9 +512,11 @@ class PlaylistIndex:
     MISS_REFRESH_S = 180
 
     def __init__(self, list_playlists: Callable[[], Awaitable[list[tuple[str, str]]]],
-                 list_tracks: Callable[[str], Awaitable[list[str]]], path: str | None = None) -> None:
+                 list_tracks: Callable[[str], Awaitable[list[str]]], path: str | None = None,
+                 names: Callable[[], dict[str, str]] | None = None) -> None:
         self.list_playlists = list_playlists
         self.list_tracks = list_tracks
+        self.names = names                         # Playlist-Namen (nur zur Anzeige, z. B. beim Zurücksetzen)
         self.path = path
         self.playlists: dict[str, dict] = {}      # id -> {"snapshot": str, "ids": [track_id, …]}
         self.ids: set[str] = set()
@@ -562,10 +565,13 @@ class PlaylistIndex:
                 return False
             new: dict[str, dict] = {}
             fetched = 0
+            known = dict(self.names() or {}) if self.names else {}
             for pid, snapshot in lists:
                 old = self.playlists.get(pid)
                 if old and snapshot and old.get("snapshot") == snapshot:
                     new[pid] = old
+                    if known.get(pid):
+                        old["name"] = known[pid]
                     continue
                 try:
                     ids = await self.list_tracks(pid)
@@ -575,7 +581,8 @@ class PlaylistIndex:
                     if status not in (403, 404) and old:
                         new[pid] = old                # vorübergehender Fehler: alten Stand behalten
                     continue
-                new[pid] = {"snapshot": snapshot, "ids": ids}
+                new[pid] = {"snapshot": snapshot, "ids": ids,
+                            "name": known.get(pid) or (old or {}).get("name") or ""}
             self.playlists = new
             self._rebuild()
             self.refreshed_at = time.time()
@@ -594,6 +601,11 @@ class PlaylistIndex:
         if await self.refresh(min_age=self.MISS_REFRESH_S):
             return track_id in self.ids
         return False
+
+    def options(self) -> list[dict]:
+        """Playlists mit Titeln (für die Auswahl beim Zurücksetzen); ohne Namen gilt die ID."""
+        return [{"id": pid, "name": p.get("name") or pid, "tracks": len(p.get("ids") or [])}
+                for pid, p in self.playlists.items() if p.get("ids")]
 
     def state(self) -> dict:
         return {"loaded": self.loaded, "playlists": len(self.playlists), "tracks": len(self.ids),
@@ -1079,6 +1091,55 @@ class LyricSync:
         own = self.lyrics.custom(uri) if has else None
         return {"uri": uri, "custom": has, "lines": len((own or {}).get("lines") or (own or {}).get("plain_lines") or []),
                 "timed": bool(own and own.get("lines"))}
+
+    RESET_TOKEN_TTL_S = 60
+
+    def reset_targets(self) -> dict:
+        """Was sich zurücksetzen lässt: der laufende Titel und die Playlists."""
+        track = (self.status()[0] or {}).get("track") or {}
+        m = SPOTIFY_TRACK.match(track.get("uri") or "")
+        return {"current": {"id": m.group(1), "name": track.get("name") or m.group(1)} if m else None,
+                "playlists": self.playlists.options() if self.playlists else []}
+
+    async def reset_preview(self, kind: str, target: str) -> dict:
+        """Erster Schritt: nennt, was gelöscht würde, und gibt ein einmaliges Token (60 s). Löscht nichts."""
+        if kind == "current":
+            cur = self.reset_targets()["current"]
+            if not cur:
+                raise ValueError("Es läuft gerade kein Spotify-Titel.")
+            ids, label = [cur["id"]], cur["name"]
+        elif kind == "playlist":
+            opt = next((o for o in (self.playlists.options() if self.playlists else []) if o["id"] == target), None)
+            if not opt:
+                raise ValueError("Playlist unbekannt oder ohne Titel.")
+            ids, label = list(self.playlists.playlists[target]["ids"]), opt["name"]
+        else:
+            raise ValueError("Unbekanntes Ziel.")
+        now = time.monotonic()
+        self._reset_tokens = {k: v for k, v in getattr(self, "_reset_tokens", {}).items() if v[0] > now}
+        token = secrets.token_urlsafe(16)
+        self._reset_tokens[token] = (now + self.RESET_TOKEN_TTL_S, ids, label)
+        return {"label": label, "count": len(ids), "token": token, "ttl_s": self.RESET_TOKEN_TTL_S}
+
+    async def reset_apply(self, token: str) -> dict:
+        """Zweiter Schritt: Token einlösen (einmalig), Ergebnisse im Container löschen, Zwischenspeicher leeren."""
+        tokens = getattr(self, "_reset_tokens", {})
+        entry = tokens.pop(str(token), None)
+        if not entry or entry[0] <= time.monotonic():
+            raise ValueError("Die Bestätigung ist abgelaufen oder schon benutzt. Bitte neu beginnen.")
+        _, ids, _label = entry
+        if not (self.aligner and self.aligner.available):
+            raise RuntimeError("Der Analyse-Container ist nicht erreichbar.")
+        res = await self.aligner.call("POST", "/reset", json_body={"ids": ids, "confirm": "RESET"}, timeout=90)
+        if not res:
+            raise RuntimeError("Der Analyse-Container hat das Zurücksetzen nicht bestätigt.")
+        for tid in ids:
+            self.beats.pop(tid, None)
+            self.diag.pop(tid, None)
+            self.no_lyrics.discard(tid)
+        self._save_no_lyrics()
+        return {"deleted": res.get("deleted", 0), "missing": res.get("missing", 0),
+                "sessions": res.get("sessions", 0), "count": len(ids)}
 
     def _save_no_lyrics(self) -> None:
         if self.no_lyrics_file:

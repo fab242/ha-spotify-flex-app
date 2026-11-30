@@ -92,6 +92,7 @@ class Session:
     beats_only: bool = False    # nur Takterkennung (Liedtext schon fertig oder keiner vorhanden)
     dynamics_only: bool = False  # bewusst ohne Takt- oder Liedtextverarbeitung
     emis: Any = field(default=None, repr=False, compare=False)  # (Emissionen, Schritt ms) des ganzen Titels; False = fehlgeschlagen
+    emis_noted: bool = field(default=False, repr=False, compare=False)  # Grund für „ohne Gesamtlauf“ schon im Log
 
     def __post_init__(self) -> None:
         dur = min(self.duration_ms / 1000, MAX_DURATION)
@@ -479,13 +480,33 @@ class Session:
             return None   # Ende kommt noch – abwarten
         return lo * COV, hi * COV
 
+    def emissions_state(self, aligner: Aligner, probe: bool = True) -> str:
+        """Warum der Modelllauf über den ganzen Titel läuft oder nicht (für Log und /health).
+
+        probe=False ruft next_line() nicht auf (das verändert Zeilen) – für Abfragen neben dem Worker."""
+        if not USE_EMISSIONS:
+            return "off"
+        if self.emis is not None:
+            return "done" if self.emis else "failed"
+        if self.untimed or self.beats_only or self.dynamics_only:
+            return "not_applicable"
+        if not hasattr(aligner, "emit"):
+            return "no_model"
+        if not self.finished:
+            return "not_finished"
+        if not probe:
+            return "due"
+        i = self.next_line()
+        if i is None:
+            return "no_line_ready"
+        return "voc_line" if self.lines[i].use_voc else "due"
+
     def emissions_due(self, aligner: Aligner) -> bool:
         """Titel fertig gehört, Zeilen offen, Aligner kann Emissionen -> das Modell einmal über den ganzen Titel."""
-        if not USE_EMISSIONS or self.emis is not None or not self.finished or self.untimed \
-                or self.beats_only or self.dynamics_only or not hasattr(aligner, "emit"):
-            return False
-        i = self.next_line()
-        return i is not None and not self.lines[i].use_voc
+        return self.emissions_state(aligner) == "due"
+
+    def heard_seconds(self) -> float:
+        return float(self.raw_cov[: max(1, int(self.dur / COV))].sum()) * COV
 
     def compute_emissions(self, aligner: Aligner) -> None:
         with self.lock:

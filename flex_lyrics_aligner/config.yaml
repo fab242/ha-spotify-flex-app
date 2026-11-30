@@ -1,6 +1,6 @@
 {
   "name": "Flex Lyrics Aligner",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "slug": "flex_lyrics_aligner",
   "description": "Wortgenaue Liedtextzeiten, Takt und Dynamik für Spotify Flex – läuft direkt auf Home Assistant",
   "url": "https://github.com/fab242/ha-spotify-flex-app",

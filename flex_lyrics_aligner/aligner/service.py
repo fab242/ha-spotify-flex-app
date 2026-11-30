@@ -523,8 +523,26 @@ class Service:
                 # Die neue Sitzung verwendet weiterhin ausschließlich den neuen Text.
                 self._retire(running)
             self._make_room()
+            self._adopt_done(new, stored)
             self.sessions[track_id] = new
         return {"state": "started", "language": new.language}
+
+    @staticmethod
+    def _adopt_done(new: Session, stored: dict | None) -> None:
+        """Schon fertige Zeilen desselben Mitschnitts übernehmen: erneutes Hören rechnet nur den Rest.
+
+        Gleiche Regel wie merge(): nur bei gleichem Text, gleicher Länge und gleicher Zeitbasis."""
+        if not stored or stored.get("retimed") or stored.get("duration_ms") != new.duration_ms \
+                or int(stored.get("mapping_revision") or 0) != new.mapping_revision:
+            return
+        old = stored.get("lines") or []
+        if [l.get("text") for l in old] != [l.text for l in new.lines]:
+            return
+        for line, o in zip(new.lines, old):
+            if line.state == "open" and o.get("state") == "done" and o.get("words"):
+                line.words, line.state, line.source = o["words"], "done", o.get("source")
+        if new.offset is None and stored.get("offset_ms") is not None:
+            new.offset = stored["offset_ms"] / 1000
 
     def _make_room(self) -> None:
         """Platz für einen neuen Titel schaffen (nur unter self.lock). Verdrängt wird bevorzugt ein Titel ohne
@@ -597,7 +615,10 @@ class Service:
 
     def health(self) -> dict:
         with self.lock:
-            running = {k: {"aligned": v.result()["aligned"], "total": v.result()["total"]} for k, v in self.sessions.items()}
+            running = {k: {"aligned": v.result()["aligned"], "total": v.result()["total"], "finished": v.finished,
+                           "heard_s": round(v.heard_seconds(), 1),
+                           "emissions": v.emissions_state(self.aligner, probe=False)}
+                       for k, v in self.sessions.items()}
         return {"ok": True, "separation": self.separator is not None, "mode": self.mode, "sessions": running,
                 "stored": len(self.store.ids()), "stats": dict(self.stats)}
 
@@ -723,6 +744,10 @@ class Service:
                 return True
             i = s.next_line()
             if i is not None:
+                if not s.emis_noted and s.emis is None:
+                    s.emis_noted = True
+                    _LOGGER.info("%s: Zeile für Zeile, Gesamtlauf nicht gestartet (%s, %.0f s gehört)", s.track_id,
+                                 s.emissions_state(self.aligner), s.heard_seconds())
                 t0 = time.monotonic()
                 s.align_line(i, self.aligner, self.min_score)
                 took = time.monotonic() - t0

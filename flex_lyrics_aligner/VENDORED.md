@@ -16,3 +16,11 @@ weil dort jeder Push nach `main` einen GHCR-Build startet.
 - Das Modell läuft einmal pro Titel, alle Zeilen werden aus diesen Ergebnissen ausgeschnitten
   (`ALIGNER_EMISSIONS=0` schaltet auf das alte Verfahren je Zeile zurück).
 - Protokoll je Zeile: Audio-Sekunden und Rechenzeit.
+
+## Version 1.5.3
+
+- Erneutes Hören desselben Mitschnitts (gleicher Text, gleiche Länge, gleiche Zeitbasis) übernimmt bereits
+  fertige Zeilen aus dem gespeicherten Stand; gerechnet wird nur der Rest. Vorher wurden alle Zeilen neu berechnet.
+- `/health` nennt je Sitzung `finished`, `heard_s` und `emissions` (Zustand des Gesamtlaufs: due, not_finished,
+  no_line_ready, voc_line, done, failed, off, …). Das Log nennt einmal je Sitzung den Grund, wenn Zeile für Zeile
+  gerechnet wird.

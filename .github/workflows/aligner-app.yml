@@ -54,6 +54,12 @@ jobs:
           docker run -d --name al --cpus 2 -v /tmp/appdata:/data -p 8770:8770 aligner-app:test
       - name: Ende-zu-Ende, ganzer Titel in einer Anfrage (Weg A)
         run: tests_aligner/ci_step.sh "Ganzer Titel" /tmp/songenv/bin/python tests_aligner/e2e_client.py /tmp/song http://127.0.0.1:8770 --strict --batch
+      - name: Vergleich, altes Verfahren (Modell je Zeile, ALIGNER_EMISSIONS=0)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/appdata-old && echo '{"threads": 2}' > /tmp/appdata-old/options.json
+          docker run -d --name al-old --cpus 2 -e ALIGNER_EMISSIONS=0 -v /tmp/appdata-old:/data -p 8771:8770 aligner-app:test
+          tests_aligner/ci_step.sh "Ganzer Titel, altes Verfahren" /tmp/songenv/bin/python tests_aligner/e2e_client.py /tmp/song http://127.0.0.1:8771 --strict --batch
       - name: Ende-zu-Ende, eigener Text ohne Zeitstempel
         run: tests_aligner/ci_step.sh "Ohne Zeitstempel" /tmp/songenv/bin/python tests_aligner/e2e_client.py /tmp/song http://127.0.0.1:8770 --strict --untimed
       - name: Speicherbedarf des Containers (Richtwert, amd64)
@@ -61,7 +67,9 @@ jobs:
         run: docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}' al || true
       - name: Container-Protokoll
         if: always()
-        run: CI_TAIL=40 tests_aligner/ci_step.sh "Container-Protokoll" docker logs al || true
+        run: |
+          CI_TAIL=40 tests_aligner/ci_step.sh "Container-Protokoll (neu)" docker logs al || true
+          CI_TAIL=40 tests_aligner/ci_step.sh "Container-Protokoll (altes Verfahren)" docker logs al-old || true
 
   arm64:
     needs: logic

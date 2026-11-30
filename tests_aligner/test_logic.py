@@ -7,6 +7,7 @@ import time
 import numpy as np
 import pytest
 
+from aligner import service as SV
 from aligner import session as S
 from aligner.service import Service, Store, merge
 from aligner.text import language
@@ -888,14 +889,16 @@ def test_replacement_during_worker_step_is_saved_only_after_the_step(tmp_path):
     assert saved["lines"][0]["state"] == "done"
 
 
-def test_eviction_during_worker_step_is_saved_only_after_the_step(tmp_path):
+def test_eviction_during_worker_step_is_saved_only_after_the_step(tmp_path, monkeypatch):
     """An unrelated start may evict the in-flight session, which is persisted only after its step."""
     import threading
 
+    monkeypatch.setattr(SV, "MAX_SESSIONS", 3)
     svc = Service(Store(tmp_path), None, BurstAligner())
     ids = ["TWorkerCap1", "TWorkerCap2", "TWorkerCap3"]
     for tid in ids:
         svc.start(tid, 10000, [{"t": 0, "text": "old words"}])
+        svc.sessions[tid].next_line = lambda: 0              # alle haben offene Arbeit: der älteste weicht
     active = svc.sessions[ids[0]]
     entered = threading.Event()
     release = threading.Event()
@@ -1408,7 +1411,8 @@ def test_new_text_during_a_step_wins_and_old_work_is_not_lost(tmp_path):
     assert [l["text"] for l in stored["lines"]] == [l["text"] for l in new]
 
 
-def test_evicted_session_stays_visible_and_is_saved_after_the_step(tmp_path):
+def test_evicted_session_stays_visible_and_is_saved_after_the_step(tmp_path, monkeypatch):
+    monkeypatch.setattr(SV, "MAX_SESSIONS", 3)
     svc, aligner = busy_service(tmp_path)
     safety = threading.Timer(6.0, aligner.release.set)
     safety.start()
@@ -1416,6 +1420,7 @@ def test_evicted_session_stays_visible_and_is_saved_after_the_step(tmp_path):
         t0 = time.monotonic()
         for k in range(3):                                   # MAX_SESSIONS erreicht -> älteste muss weichen
             svc.start(f"Tmore{k}12345", int(DUR * 1000), lrc())
+            svc.audio(f"Tmore{k}12345", 0, song()[:SR_IN * 20].tobytes())   # mit offener Arbeit
         assert time.monotonic() - t0 < 1.0
         assert "Tbusy12345" not in svc.sessions
         shown = svc.track("Tbusy12345")

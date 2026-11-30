@@ -104,7 +104,8 @@ class App:
                                    latency=self.latency_ms,
                                    dynamics_notify=lambda data: self.broadcast({"type": "dynamics", "data": data}),
                                    playlists=PlaylistIndex(self.api.playlist_snapshots, self.api.playlist_track_ids,
-                                                           "/data/lyrics_playlists.json")
+                                                           "/data/lyrics_playlists.json",
+                                                           names=lambda: getattr(self.api, "playlist_names", {}))
                                    if self.options.get("lyrics_only_playlists", True) is not False else None)
         self.lyricsync.start()
         self.tasks = [
@@ -821,6 +822,21 @@ def build_app() -> web.Application:
         own = flex.lyricsync.lyrics.custom(uri)
         return ok({"uri": uri, "custom": bool(own), "text": (own or {}).get("text") or "\n".join(
             l["text"] for l in (own or {}).get("lines") or [])})
+
+    @r.get("/api/lyrics/reset/targets")
+    async def api_lyrics_reset_targets(request):
+        return ok(flex.lyricsync.reset_targets())
+
+    @r.post("/api/lyrics/reset")
+    async def api_lyrics_reset(request):
+        """Analyse zurücksetzen in zwei Schritten: {kind, target} -> Vorschau mit Token; {token} -> ausführen."""
+        data = await body(request)
+        if data.get("token"):
+            try:
+                return ok(await flex.lyricsync.reset_apply(str(data["token"])))
+            except RuntimeError as err:
+                return web.json_response({"error": str(err), "status": 502}, status=502)
+        return ok(await flex.lyricsync.reset_preview(str(data.get("kind") or ""), str(data.get("target") or "")))
 
     @r.post("/api/lyrics/coverage")
     async def api_lyrics_coverage(request):

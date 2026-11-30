@@ -92,6 +92,7 @@ class Session:
     beats_only: bool = False    # nur Takterkennung (Liedtext schon fertig oder keiner vorhanden)
     dynamics_only: bool = False  # bewusst ohne Takt- oder Liedtextverarbeitung
     emis: Any = field(default=None, repr=False, compare=False)  # (Emissionen, Schritt ms) des ganzen Titels; False = fehlgeschlagen
+    discarded: bool = field(default=False, repr=False, compare=False)  # zurückgesetzt: nie mehr speichern
     emis_noted: bool = field(default=False, repr=False, compare=False)  # Grund für „ohne Gesamtlauf“ schon im Log
 
     def __post_init__(self) -> None:

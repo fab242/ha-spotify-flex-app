@@ -114,6 +114,12 @@ def build_app(service: Service, token: str = "") -> web.Application:
         meta, pieces = parse_analyze(await req.read())
         return web.json_response(await asyncio.to_thread(service.analyze, req.match_info["tid"], meta, pieces))
 
+    @r.post("/reset")
+    async def reset(req):
+        data = await req.json()
+        return web.json_response(await asyncio.to_thread(
+            service.reset, [str(i) for i in data.get("ids") or []], data.get("confirm")))
+
     @r.post("/tracks/{tid}/finish")
     async def finish(req):
         return web.json_response(await asyncio.to_thread(service.finish, req.match_info["tid"]))

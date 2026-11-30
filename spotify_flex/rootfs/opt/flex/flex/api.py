@@ -392,12 +392,14 @@ class SpotifyClient:
         Mit ``include_liked`` zählen die Lieblingssongs als eigene Liste (id ``LIKED_SONGS``)."""
         out: list[tuple[str, str]] = []
         offset = 0
+        names: dict[str, str] = {}
         for _ in range(max_pages):
             data = await self.request("GET", "/me/playlists", params={"limit": PAGE_LIMIT, "offset": offset})
             items = data.get("items") if isinstance(data, dict) and isinstance(data.get("items"), list) else []
             for it in items:
                 if isinstance(it, dict) and it.get("id"):
                     out.append((str(it["id"]), str(it.get("snapshot_id") or "")))
+                    names[str(it["id"])] = str(it.get("name") or "")
             if not (isinstance(data, dict) and data.get("next")) or not items:
                 break
             offset += len(items)
@@ -405,8 +407,10 @@ class SpotifyClient:
             # Lieblingssongs haben keine snapshot_id: Anzahl + zuletzt hinzugefügt zeigt jede Änderung an
             data = await self.request("GET", "/me/tracks", params={"limit": 1, "offset": 0})
             first = (data.get("items") or [{}])[0] if isinstance(data, dict) else {}
+            names[LIKED_SONGS] = "Lieblingssongs"
             out.append((LIKED_SONGS, f"{data.get('total') if isinstance(data, dict) else ''}:"
                                      f"{first.get('added_at', '') if isinstance(first, dict) else ''}"))
+        self.playlist_names = names
         return out
 
     async def playlist_track_ids(self, playlist_id: str, max_pages: int = 200) -> list[str]:

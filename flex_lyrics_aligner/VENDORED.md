@@ -24,3 +24,9 @@ weil dort jeder Push nach `main` einen GHCR-Build startet.
 - `/health` nennt je Sitzung `finished`, `heard_s` und `emissions` (Zustand des Gesamtlaufs: due, not_finished,
   no_line_ready, voc_line, done, failed, off, …). Das Log nennt einmal je Sitzung den Grund, wenn Zeile für Zeile
   gerechnet wird.
+
+## Version 1.6.0
+
+- `POST /reset` mit `{"ids": [...], "confirm": "RESET"}` löscht gespeicherte Ergebnisse und verwirft laufende Sitzungen
+  (höchstens 500 Titel je Aufruf). Ohne genau diese Bestätigung antwortet der Aligner mit 400 und löscht nichts.
+  Das Audio wird nicht aufbewahrt: Die neue Analyse entsteht erst beim nächsten vollständigen Hören.

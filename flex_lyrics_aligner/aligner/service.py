@@ -57,6 +57,13 @@ class Store:
     def ids(self) -> set[str]:
         return {p.stem for p in self.dir.glob("*.json")}
 
+    def delete(self, track_id: str) -> bool:
+        """Gespeichertes Ergebnis löschen. True = es gab eines."""
+        p = self._path(track_id)
+        existed = p.exists()
+        p.unlink(missing_ok=True)
+        return existed
+
 
 def better_beats(a: dict | None, b: dict | None) -> dict | None:
     """Das Taktergebnis mit mehr gehörtem Audio (bei Gleichstand das neuere) behalten."""
@@ -613,6 +620,33 @@ class Service:
             self.wake.set()
         return {"ok": True}
 
+    RESET_MAX = 500
+
+    def reset(self, ids: list[str], confirm: str | None) -> dict:
+        """Gespeicherte Ergebnisse und laufende Sitzungen der Titel verwerfen (nur mit confirm == "RESET")."""
+        if confirm != "RESET":
+            raise AlignError("Zurücksetzen braucht die Bestätigung.")
+        ids = [valid_track(str(i)) for i in ids or []]
+        if not ids or len(ids) > self.RESET_MAX:
+            raise AlignError(f"Zurücksetzen: 1 bis {self.RESET_MAX} Titel je Aufruf.")
+        deleted = missing = dropped = 0
+        with self.persist_lock:                # kein Speichern parallel zum Löschen
+            with self.lock:
+                for tid in ids:
+                    for s in [self.sessions.pop(tid, None), *[r for r in self.retired if r.track_id == tid]]:
+                        if s is not None:
+                            s.discarded = True
+                            dropped += 1
+                            if s in self.retired:
+                                self.retired.remove(s)
+            for tid in ids:
+                if self.store.delete(tid):
+                    deleted += 1
+                else:
+                    missing += 1
+        _LOGGER.info("Zurückgesetzt: %d gelöscht, %d nicht vorhanden, %d Sitzungen verworfen", deleted, missing, dropped)
+        return {"deleted": deleted, "missing": missing, "sessions": dropped}
+
     def health(self) -> dict:
         with self.lock:
             running = {k: {"aligned": v.result()["aligned"], "total": v.result()["total"], "finished": v.finished,
@@ -760,6 +794,8 @@ class Service:
                     self.stats[f"{s.lines[i].source}_lines"] += 1
                 if s.lines[i].state == "done" and sum(l.state == "done" for l in s.lines) % 5 == 0:
                     with self.persist_lock:
+                        if s.discarded:
+                            return True
                         self.store.put(self._record(self.store.get(s.track_id), s))
                 return True
         now = time.time()

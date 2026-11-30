@@ -150,3 +150,51 @@ def test_title_still_being_heard_uses_the_line_by_line_way(tmp_path):
     svc.audio("TSLICE0004", 0, song()[: SR_IN * 30].tobytes())    # erst 30 s gehört, nicht fertig
     work_off(svc)
     assert al.emit_calls == 0 and len(al.calls) >= 1
+
+
+def _partial_store(tmp_path, tid: str, steps: int = 3):
+    """Titel einmal gehört, nur ein Teil der Zeilen ist fertig, Sitzung beendet (wie nach einem Neustart)."""
+    svc = Service(Store(tmp_path), None, SliceAligner())
+    listen(svc, tid, song())
+    for _ in range(steps):
+        svc.step()
+    with svc.lock:
+        for s in list(svc.sessions.values()):
+            svc._retire(s)
+    svc.step()
+    stored = svc.store.get(tid)
+    assert stored and 0 < stored["aligned"] < stored["total"] and not stored["complete"]
+    return stored
+
+
+def test_listening_again_does_not_recompute_lines_that_are_already_done(tmp_path):
+    stored = _partial_store(tmp_path, "TAGAIN0001")
+    done_before = stored["aligned"]
+    svc = Service(Store(tmp_path), None, SliceAligner())
+    meta = {"duration_ms": int(DUR * 1000), "lines": lrc(), "mapping_revision": 0}
+    svc.analyze("TAGAIN0001", meta, [(0, song().tobytes())])
+    s = svc.sessions["TAGAIN0001"]
+    assert sum(l.state == "done" for l in s.lines) == done_before        # schon fertige Zeilen übernommen
+    work_off(svc)
+    assert svc.aligner.slice_calls == stored["total"] - done_before      # nur der Rest wird gerechnet
+    check_words_exact(svc.track("TAGAIN0001"))
+
+
+def test_stored_lines_of_another_capture_are_not_taken_over(tmp_path):
+    _partial_store(tmp_path, "TAGAIN0002")
+    svc = Service(Store(tmp_path), None, SliceAligner())
+    meta = {"duration_ms": int(DUR * 1000) + 5000, "lines": lrc(), "mapping_revision": 0}   # andere Zeitbasis
+    svc.analyze("TAGAIN0002", meta, [(0, song().tobytes())])
+    assert all(l.state != "done" for l in svc.sessions["TAGAIN0002"].lines)
+
+
+def test_health_names_why_the_whole_title_model_run_is_not_started(tmp_path):
+    svc = Service(Store(tmp_path), None, SliceAligner())
+    assert svc.start("THEALTH001", int(DUR * 1000), lrc())["state"] == "started"
+    svc.audio("THEALTH001", 0, song().tobytes())                  # gehört, aber noch nicht abgeschlossen
+    info = svc.health()["sessions"]["THEALTH001"]
+    assert info["finished"] is False and info["emissions"] == "not_finished"
+    svc.finish("THEALTH001")
+    assert svc.health()["sessions"]["THEALTH001"]["emissions"] == "due"
+    work_off(svc)
+    assert svc.health()["sessions"].get("THEALTH001", {}).get("emissions", "done") in ("done",)

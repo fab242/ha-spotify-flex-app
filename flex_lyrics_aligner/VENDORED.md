@@ -13,6 +13,6 @@ weil dort jeder Push nach `main` einen GHCR-Build startet.
 - Sitzungen mit offener Arbeit werden nicht mehr verdrängt: bis zu 8 gleichzeitige Titel
   (`ALIGNER_MAX_SESSIONS`), bei vollem Speicher geht zuerst ein Titel ohne offene Arbeit.
   Vorher (3 Titel) gingen bei langsamer Rechnung die ältesten, noch unfertigen Titel verloren.
-- Das Modell läuft einmal pro Titel, alle Zeilen werden aus diesen Ergebnissen ausgeschnitten
+- Das Modell läuft einmal pro Titel (Fenster 15 s, `ALIGNER_EMIT_WINDOW`), alle Zeilen werden aus diesen Ergebnissen ausgeschnitten
   (`ALIGNER_EMISSIONS=0` schaltet auf das alte Verfahren je Zeile zurück).
 - Protokoll je Zeile: Audio-Sekunden und Rechenzeit.

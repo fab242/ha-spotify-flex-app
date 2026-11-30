@@ -1,10 +1,10 @@
 # Changelog
 
-## Unveröffentlicht
+## 1.18.0 (vorbereitet, nicht veröffentlicht)
 
 - Liedtext-Analyse zurücksetzen: Bereich „Liedtext-Analyse" auf dem Reiter „System" der Einstellungsseite. Der laufende Titel oder eine ganze Playlist lässt sich zurücksetzen, mit Vorschau und zweiter Nachfrage („Ja, zurücksetzen", Bestätigung 60 s gültig). Schnittstellen: `GET /api/lyrics/reset/targets`, `POST /api/lyrics/reset`. Voraussetzung: flex-lyrics-aligner ab 1.6.0 (`POST /reset`). Gelöscht werden Wortzeiten, Takt und Dynamik; die Titel müssen danach neu gehört werden.
 
-## 1.17.6 (vorbereitet, nicht veröffentlicht)
+## 1.17.6
 
 - Spotify Connect: `disable_autoplay: true` in der bei jedem App-Start erzeugten go-librespot-Konfiguration unterbindet automatische Empfehlungstitel nach Playlist-/Album-Ende; Playlist- und Titel-Wiederholung bleiben separat steuerbar. Der Receiver-Konfigurationswert bleibt bei Einstellungsänderungen erhalten.
 - Musikdynamik: 44,1-kHz-Stereo-PCM in etwa 500-ms-Stücken an flex-lyrics-aligner ab 1.5.0; Abfrage validierter 100-ms-Dynamikframes zur hörbaren Position über `GET /tracks/{id}/dynamics`. Fehlende oder veraltete Messungen werden als ungültig gemeldet.

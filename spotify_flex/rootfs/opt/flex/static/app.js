@@ -12,7 +12,7 @@ const ICON = {
 };
 const svg = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
-const S = { tab: "accounts", state: null, speakers: [], groups: [], editGroup: null, busy: new Set(), openSpk: null, app: null, eq: null, eqDrag: null };
+const S = { tab: "accounts", state: null, speakers: [], groups: [], editGroup: null, busy: new Set(), openSpk: null, app: null, eq: null, eqDrag: null, reset: { targets: null, preview: null, kind: "", pl: "" } };
 
 /* ------------------------------------------------------------ HA-Design übernehmen */
 const THEME_VARS = [
@@ -126,8 +126,13 @@ async function loadApp() {
   try { S.app = await api("api/config/app"); } catch (_) { /* ältere App oder offline */ }
 }
 
+async function loadResetTargets() {
+  if (S.tab !== "system" || S.reset.preview) return;   // während einer offenen Nachfrage nichts verändern
+  try { S.reset.targets = await api("api/lyrics/reset/targets"); } catch (_) { S.reset.targets = null; }
+}
+
 async function refresh(force = false) {
-  await Promise.all([loadState(), loadSpeakers(), loadApp(), loadEq()]);
+  await Promise.all([loadState(), loadSpeakers(), loadApp(), loadEq(), loadResetTargets()]);
   if (force || (!typing() && S.eqDrag === null)) render();
 }
 
@@ -422,7 +427,30 @@ function viewSystem() {
       <p class="hint" id="token-out" hidden></p>
     </section>
     ${viewReceiver()}
+    ${viewReset()}
     <section class="card"><h2>Netzwerk</h2>${netHtml}</section>`;
+}
+
+function viewReset() {
+  const r = S.reset, tg = r.targets;
+  if (!tg) return "";
+  const hint = "Gelöscht werden Wortzeiten, Takt und Dynamik. Das Lied wird nicht aufbewahrt: Die Titel müssen danach neu gehört werden, erst dann entsteht die neue Analyse.";
+  if (r.preview) {
+    const p = r.preview, what = r.kind === "current" ? `den Titel „${p.label}“` : `die Playlist „${p.label}“ (${p.count} Titel)`;
+    return `<section class="card"><h2>Liedtext-Analyse</h2>
+      <p class="desc"><b>Wirklich zurücksetzen?</b> Die Analyse für ${esc(what)} wird gelöscht. ${esc(hint)}</p>
+      <div class="btn-row"><button class="btn danger" data-act="rs-yes">Ja, zurücksetzen</button>
+        <button class="btn" data-act="rs-no">Abbrechen</button></div>
+      <p class="hint">Die Bestätigung gilt ${esc(p.ttl_s)} Sekunden.</p></section>`;
+  }
+  const opts = (tg.playlists || []).map((o) => `<option value="${esc(o.id)}"${o.id === r.pl ? " selected" : ""}>${esc(o.name)} (${esc(o.tracks)})</option>`).join("");
+  return `<section class="card"><h2>Liedtext-Analyse</h2>
+    <p class="desc">Eine schlechte Auswertung verwerfen und von vorn beginnen lassen. ${esc(hint)}</p>
+    <div class="btn-row"><button class="btn" data-act="rs-cur"${tg.current ? "" : " disabled"}>Aktuellen Titel zurücksetzen</button></div>
+    ${tg.current ? `<p class="hint">Läuft gerade: ${esc(tg.current.name)}</p>` : `<p class="hint">Gerade läuft kein Titel.</p>`}
+    <div class="btn-row"><select data-act-select="rs-pl-pick" aria-label="Playlist">${opts || `<option value="">keine Playlist bekannt</option>`}</select>
+      <button class="btn" data-act="rs-pl"${opts ? "" : " disabled"}>Playlist zurücksetzen</button></div>
+  </section>`;
 }
 
 /* ------------------------------------------------------------ Aktionen */
@@ -493,6 +521,26 @@ document.addEventListener("click", async (ev) => {
       return eqSend({ preset: p.id }, true);
     }
     case "opt-norm": return once("opt", () => saveApp({ normalisation: !S.app.settings.normalisation }));
+    case "rs-cur": return once("rs", async () => {
+      S.reset.preview = await api("api/lyrics/reset", { method: "POST", body: { kind: "current" } });
+      S.reset.kind = "current"; render();
+    });
+    case "rs-pl": return once("rs", async () => {
+      const id = ($("[data-act-select='rs-pl-pick']") || {}).value || S.reset.pl;
+      if (!id) { toast("Bitte eine Playlist wählen.", true); return; }
+      S.reset.pl = id;
+      S.reset.preview = await api("api/lyrics/reset", { method: "POST", body: { kind: "playlist", target: id } });
+      S.reset.kind = "playlist"; render();
+    });
+    case "rs-no": S.reset.preview = null; render(); return refresh(true);
+    case "rs-yes": return once("rs", async () => {
+      const p = S.reset.preview;
+      S.reset.preview = null;
+      try {
+        const r = await api("api/lyrics/reset", { method: "POST", body: { token: p.token } });
+        toast(`Zurückgesetzt: ${r.deleted} gelöscht, ${r.missing} ohne gespeicherte Analyse. Titel jetzt neu hören.`);
+      } finally { render(); }
+    });
     case "token": return once("tok", async () => {
       const t = await api("api/ha/token");
       const out = $("#token-out");
@@ -510,6 +558,7 @@ document.addEventListener("input", (ev) => {
 
 document.addEventListener("change", (ev) => {
   const t = ev.target;
+  if (t.dataset.actSelect === "rs-pl-pick") { S.reset.pl = t.value; return; }
   if (t.dataset.opt) {
     const key = t.dataset.opt;
     const value = key === "bitrate" ? Number(t.value) : t.value.trim();

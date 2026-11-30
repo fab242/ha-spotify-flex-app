@@ -70,8 +70,7 @@ class MmsAligner:
         return bool(get_uroman_tokens([text_normalize(word, language)], language)[0].strip())
 
     def align(self, wav16: np.ndarray, text: str, language: str):
-        from ctc_forced_aligner import (generate_emissions, get_alignments, get_spans, postprocess_results,
-                                        preprocess_text)
+        from ctc_forced_aligner import generate_emissions
         words = text.split()
         if not words or len(wav16) < SR // 4:
             return None
@@ -86,9 +85,34 @@ class MmsAligner:
         else:      # Fenster = Länge des Stücks (die Bibliothek füllt sonst jedes Stück auf 30 s + 4 s Rand auf)
             emissions, stride = generate_emissions(self.model, wav, window_length=max(1, math.ceil(len(wav) / SR)),
                                                    context_length=1, batch_size=1)
+        return self._place(emissions, stride, words, ok, language, "segment" if long else "edges")
+
+    def emit(self, wav16: np.ndarray):
+        """Das schwere Modell einmal über den ganzen Titel laufen lassen -> (Emissionen, Schritt in ms).
+        Einzelne Zeilen werden danach mit align_slice() nur noch ausgeschnitten und angelegt."""
+        from ctc_forced_aligner import generate_emissions
+        peak = float(np.abs(wav16).max()) or 1.0
+        wav = (wav16 / peak * 0.9).astype(np.float32)
+        return generate_emissions(self.model, wav, window_length=30, context_length=2, batch_size=1)
+
+    def align_slice(self, emissions: np.ndarray, stride: float, a: float, e: float, text: str, language: str):
+        """Zeile aus den Emissionen des ganzen Titels anlegen; Zeiten relativ zu a (wie align())."""
+        words = text.split()
+        ok = [self._alignable(w, language) for w in words]
+        if not words or not any(ok):
+            return None
+        lo = max(0, int(a * 1000 / stride))
+        hi = min(len(emissions), int(math.ceil(e * 1000 / stride)))
+        part = emissions[lo:hi]
+        if len(part) < 13:     # unter ~0,25 s: wie align() nichts anlegen
+            return None
+        return self._place(part, stride, words, ok, language, "edges")
+
+    def _place(self, emissions, stride, words: list, ok: list, language: str, star_frequency: str):
+        from ctc_forced_aligner import get_alignments, get_spans, postprocess_results, preprocess_text
         tokens_starred, text_starred = preprocess_text(" ".join(w for w, k in zip(words, ok) if k), romanize=True,
                                                        language=language,
-                                                       star_frequency="segment" if long else "edges")
+                                                       star_frequency=star_frequency)
         segments, scores, blank = get_alignments(emissions, tokens_starred, self.tokenizer)
         spans = get_spans(tokens_starred, segments, blank)
         found = postprocess_results(text_starred, spans, stride, scores)

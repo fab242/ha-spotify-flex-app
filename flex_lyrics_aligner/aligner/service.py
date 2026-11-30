@@ -16,7 +16,7 @@ from .session import Aligner, Separator, Session
 
 _LOGGER = logging.getLogger("aligner")
 TRACK_ID = re.compile(r"^[A-Za-z0-9]{8,40}$")
-MAX_SESSIONS = 3
+MAX_SESSIONS = int(os.environ.get("ALIGNER_MAX_SESSIONS", "8"))   # gleichzeitig offene Titel (je ~10 MB Audio je Minute)
 SESSION_IDLE = 15 * 60       # s ohne neues Audio -> Sitzung abschließen
 RESULT_VERSION = 1
 
@@ -522,10 +522,17 @@ class Service:
                 # Bereits angenommenes PCM und Dynamik der alten Sitzung werden noch gespeichert.
                 # Die neue Sitzung verwendet weiterhin ausschließlich den neuen Text.
                 self._retire(running)
-            if len(self.sessions) >= MAX_SESSIONS:
-                self._retire(min(self.sessions.values(), key=lambda s: s.touched))
+            self._make_room()
             self.sessions[track_id] = new
         return {"state": "started", "language": new.language}
+
+    def _make_room(self) -> None:
+        """Platz für einen neuen Titel schaffen (nur unter self.lock). Verdrängt wird bevorzugt ein Titel ohne
+        offene Arbeit; ein Titel, dessen Zeilen noch berechnet werden, geht erst als letzter – sonst
+        gingen bei langsamer Rechnung ausgerechnet die ältesten, noch unfertigen Titel verloren."""
+        while len(self.sessions) >= MAX_SESSIONS:
+            idle = [x for x in self.sessions.values() if not x.has_work()]
+            self._retire(min(idle or self.sessions.values(), key=lambda x: x.touched))
 
     def _start_beats(self, track_id: str, duration_ms: int, mapping_revision: int,
                      dynamics_only: bool = False) -> dict:
@@ -533,8 +540,7 @@ class Service:
             running = self.sessions.get(track_id)
             if running:
                 return {"state": "running"}
-            if len(self.sessions) >= MAX_SESSIONS:
-                self._retire(min(self.sessions.values(), key=lambda s: s.touched))
+            self._make_room()
             self.sessions[track_id] = Session.create(track_id, duration_ms, [], None, "never", mapping_revision,
                                                      beats_only=not dynamics_only, dynamics_only=dynamics_only)
         return {"state": "dynamics" if dynamics_only else "beats"}
@@ -707,12 +713,24 @@ class Service:
                 self.stats["blocks"] += 1
                 self.stats["block_seconds"] += time.monotonic() - t0
                 return True
+            if s.emissions_due(self.aligner):
+                t0 = time.monotonic()
+                s.compute_emissions(self.aligner)
+                took = time.monotonic() - t0
+                self.stats["emissions"] = self.stats.get("emissions", 0) + 1
+                _LOGGER.info("%s: Modell über den ganzen Titel – %.1f s Audio in %.1f s gerechnet%s", s.track_id,
+                             s.dur, took, "" if s.emis else " (fehlgeschlagen, weiter Zeile für Zeile)")
+                return True
             i = s.next_line()
             if i is not None:
                 t0 = time.monotonic()
                 s.align_line(i, self.aligner, self.min_score)
+                took = time.monotonic() - t0
                 self.stats["lines"] += 1
-                self.stats["line_seconds"] += time.monotonic() - t0
+                self.stats["line_seconds"] += took
+                _LOGGER.info("%s: Zeile %d %s – %.1f s Audio in %.1f s gerechnet", s.track_id, i,
+                             "fertig" if s.lines[i].state == "done" else "verworfen",
+                             getattr(s, "last_audio_s", 0.0), took)
                 if s.lines[i].state == "done" and s.lines[i].source:
                     self.stats[f"{s.lines[i].source}_lines"] += 1
                 if s.lines[i].state == "done" and sum(l.state == "done" for l in s.lines) % 5 == 0:

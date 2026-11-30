@@ -43,6 +43,7 @@ MIX_STRICT = 0.5       # auf der ungetrennten Aufnahme muss die Treffsicherheit 
 MODES = ("auto", "always", "never")
 ROUGH_COVERAGE = 0.9   # so viel des Titels muss gehört sein, bevor ein Text ohne Zeiten angelegt wird
 RETIME_BELOW = 0.5     # passt weniger als die Hälfte der Zeilen, waren die lrclib-Zeiten wohl für eine andere Fassung
+USE_EMISSIONS = os.environ.get("ALIGNER_EMISSIONS", "1") != "0"   # Modell einmal je Titel statt je Zeile (0 = aus)
 CHECK_TIMED = os.environ.get("ALIGNER_CHECK", "0") == "1"   # Gegenprobe bei lrclib-Zeiten (auf echter Musik unzuverlässig)
 CHECK_TOLERANCE_MS = 1000  # so weit dürfen zeilenweise Ergebnisse im Mittel von der Gegenprobe abweichen
 
@@ -90,6 +91,7 @@ class Session:
     mapping_revision: int = 0   # 0: ältere App-Zeitbasis, 1: FXT3-Capture-Uhr
     beats_only: bool = False    # nur Takterkennung (Liedtext schon fertig oder keiner vorhanden)
     dynamics_only: bool = False  # bewusst ohne Takt- oder Liedtextverarbeitung
+    emis: Any = field(default=None, repr=False, compare=False)  # (Emissionen, Schritt ms) des ganzen Titels; False = fehlgeschlagen
 
     def __post_init__(self) -> None:
         dur = min(self.duration_ms / 1000, MAX_DURATION)
@@ -477,17 +479,38 @@ class Session:
             return None   # Ende kommt noch – abwarten
         return lo * COV, hi * COV
 
+    def emissions_due(self, aligner: Aligner) -> bool:
+        """Titel fertig gehört, Zeilen offen, Aligner kann Emissionen -> das Modell einmal über den ganzen Titel."""
+        if not USE_EMISSIONS or self.emis is not None or not self.finished or self.untimed \
+                or self.beats_only or self.dynamics_only or not hasattr(aligner, "emit"):
+            return False
+        i = self.next_line()
+        return i is not None and not self.lines[i].use_voc
+
+    def compute_emissions(self, aligner: Aligner) -> None:
+        with self.lock:
+            chunk = self.raw[: int(self.dur * SR_IN)].copy()
+        try:
+            self.emis = aligner.emit(to16k_mono(chunk))
+        except Exception as err:  # noqa: BLE001 – dann wie bisher Zeile für Zeile
+            self.emis = False
+            self.log.append(f"Emissionen über den ganzen Titel: Fehler {err}")
+
     def align_line(self, i: int, aligner: Aligner, min_score: float) -> None:
         line = self.lines[i]
         a, e = self._window(i)
         if not self._covered(self._mask(line), a, e):
             a, e = self._trimmed(i) or (a, e)
         wav = self._audio(line, a, e)
+        self.last_audio_s = e - a                      # für die Messung im Protokoll (Audio je Rechenzeit)
         display = split_words(line.text)
         keep = [w for w in display if spoken(w)]
         text = " ".join(spoken(w) for w in keep)
         try:
-            res = aligner.align(wav, text, self.language)
+            if self.emis and not line.use_voc:      # aus den Emissionen des ganzen Titels ausschneiden
+                res = aligner.align_slice(self.emis[0], self.emis[1], a, e, text, self.language)
+            else:
+                res = aligner.align(wav, text, self.language)
         except Exception as err:  # noqa: BLE001 – eine Zeile darf nicht alles stoppen
             self.log.append(f"Zeile {i}: Fehler {err}")
             res = None

@@ -48,3 +48,23 @@ def test_reset_rejects_empty_list_invalid_id_and_more_than_500_ids(tmp_path):
         svc.reset(["../etc"], "RESET")
     with pytest.raises(AlignError):
         svc.reset([f"T{i:09d}" for i in range(501)], "RESET")
+
+
+def test_http_reset_without_confirmation_is_400_and_deletes_nothing(tmp_path):
+    import asyncio
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from aligner.server import build_app
+
+    svc = Service(Store(tmp_path), None, BurstAligner())
+    _stored(svc, "TRESET0009")
+
+    async def run():
+        async with TestClient(TestServer(build_app(svc))) as c:
+            bad = await c.post("/reset", json={"ids": ["TRESET0009"]})
+            ok = await c.post("/reset", json={"ids": ["TRESET0009"], "confirm": "RESET"})
+            return bad.status, ok.status, await ok.json()
+
+    bad, ok, body = asyncio.run(run())
+    assert bad == 400 and ok == 200 and body["deleted"] == 1

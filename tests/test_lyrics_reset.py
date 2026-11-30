@@ -109,3 +109,30 @@ def test_targets_list_current_track_and_playlists_with_names(tmp_path):
     t = sync.reset_targets()
     assert t["current"] == {"id": CUR, "name": "Lied"}
     assert t["playlists"] == [{"id": "PL1", "name": "Sport", "tracks": 2}]
+
+
+def test_playlist_over_500_tracks_is_sent_in_blocks_of_500(tmp_path):
+    big = {"PLBIG": {"name": "Groß", "ids": [f"T{i:021d}" for i in range(1200)]}}
+    sync, al = make(tmp_path, aligner=ResetAligner(reply={"deleted": 500, "missing": 0, "sessions": 0}), playlists=big)
+    prev = asyncio.run(sync.reset_preview("playlist", "PLBIG"))
+    assert prev["count"] == 1200
+    res = asyncio.run(sync.reset_apply(prev["token"]))
+    sizes = [len(c[2]["ids"]) for c in al.calls if c[1] == "/reset"]
+    assert sizes == [500, 500, 200] and res["deleted"] == 1500 and res["count"] == 1200
+
+
+def test_reset_drops_queued_job_and_running_recording_of_that_track(tmp_path):
+    sync, al = make(tmp_path)
+    other = "ZZZZZZZZZZZZZZZZZZZZZZ"
+    sync.jobs.put_nowait((CUR, {"duration_ms": 1000}, []))
+    sync.jobs.put_nowait((other, {"duration_ms": 1000}, []))
+    sync.feed = L.TrackFeed(CUR)
+    sync.feed.state = "record"
+    sync.feed.pieces.append((0, b"\0" * 8))
+    prev = asyncio.run(sync.reset_preview("current", ""))
+    asyncio.run(sync.reset_apply(prev["token"]))
+    left = []
+    while not sync.jobs.empty():
+        left.append(sync.jobs.get_nowait()[0])
+    assert left == [other]                                   # Auftrag des Titels entfernt, fremder bleibt
+    assert sync.feed.state == "off" and not sync.feed.pieces   # Mitschnitt wird nicht mehr übergeben

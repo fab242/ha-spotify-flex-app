@@ -59,6 +59,7 @@ DYNAMICS_SAMPLES = RATE * DYNAMICS_HOP_MS // 1000
 LRCLIB = "https://lrclib.net/api"
 TS = re.compile(r"\[(\d+):(\d+(?:[.,]\d+)?)\]")
 WTS = re.compile(r"<(\d+):(\d+(?:[.,]\d+)?)>")
+RESET_BLOCK = 500   # Titel je Aufruf an /reset des Containers
 SPOTIFY_TRACK = re.compile(r"^spotify:track:([A-Za-z0-9]{8,40})$")
 SEEK_JUMP_MS = 1500
 DOWN_DELAYS = (2, 4, 8, 16, 30)          # s Pause nach aufeinanderfolgenden Ausfällen bei Aufträgen
@@ -1130,16 +1131,35 @@ class LyricSync:
         _, ids, _label = entry
         if not (self.aligner and self.aligner.available):
             raise RuntimeError("Der Analyse-Container ist nicht erreichbar.")
-        res = await self.aligner.call("POST", "/reset", json_body={"ids": ids, "confirm": "RESET"}, timeout=90)
-        if not res:
-            raise RuntimeError("Der Analyse-Container hat das Zurücksetzen nicht bestätigt.")
+        totals = {"deleted": 0, "missing": 0, "sessions": 0}
+        for i in range(0, len(ids), RESET_BLOCK):          # der Container nimmt höchstens 500 Titel je Aufruf
+            res = await self.aligner.call("POST", "/reset", json_body={"ids": ids[i:i + RESET_BLOCK],
+                                                                       "confirm": "RESET"}, timeout=90)
+            if not res:
+                raise RuntimeError("Der Analyse-Container hat das Zurücksetzen nicht bestätigt"
+                                   + (f" (nach {i} von {len(ids)} Titeln)." if i else "."))
+            for key in totals:
+                totals[key] += int(res.get(key) or 0)
+        gone = set(ids)
         for tid in ids:
             self.beats.pop(tid, None)
             self.diag.pop(tid, None)
             self.no_lyrics.discard(tid)
         self._save_no_lyrics()
-        return {"deleted": res.get("deleted", 0), "missing": res.get("missing", 0),
-                "sessions": res.get("sessions", 0), "count": len(ids)}
+        # Schon gehörtes Audio und eingereihte Aufträge dieser Titel nicht mehr übergeben, sonst entstünde
+        # die Analyse ohne erneutes Hören gleich wieder.
+        keep = []
+        while not self.jobs.empty():
+            job = self.jobs.get_nowait()
+            if job[0] not in gone:
+                keep.append(job)
+        for job in keep:
+            self.jobs.put_nowait(job)
+        if self.feed and self.feed.track_id in gone and self.feed.state in ("record", "pending"):
+            self.feed.state = "off"
+            self.feed.pieces.clear()
+            self.feed.piece_bytes = 0
+        return {**totals, "count": len(ids)}
 
     def _save_no_lyrics(self) -> None:
         if self.no_lyrics_file:

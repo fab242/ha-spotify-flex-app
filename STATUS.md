@@ -2,6 +2,10 @@
 
 **Stand: 2026-11-20**
 
+## Vorbereitung 1.18.0 (30.11.2026)
+- Version 1.18.0 im PR vorbereitet: „Liedtext-Analyse zurücksetzen“ (Einstellungsseite, Reiter System; Titel oder Playlist, zweistufig bestätigt). Voraussetzung flex-lyrics-aligner ≥ 1.6.0 (auf dem Yellow installiert).
+- **Nicht** getaggt, nicht veröffentlicht, nicht installiert. Tag, signierter Release-Lauf (externe Ed25519-Freigabe) und Installation über den App-Ausführer sind eigene Schritte mit eigener Freigabe.
+
 ## Aktueller Stand (20.11.2026)
 - `main` = Release **1.17.6** (Quellcommit `eb7f7cb`): signiert über den Release-Workflow (`release.yml`, Release Contract v1), Tag `v1.17.6` per Deploy-Key; Rulesets `release-tags` und `main-protection` aktiv. Enthält Musikdynamik (`dynamics_*`-Attribute), Taktdaten und deaktiviertes Autoplay (`disable_autoplay: true`).
 - **Live in Home Assistant:** 1.17.6 per Bridge und HA-App-Ausführer installiert (Rollback-Probe auf 1.17.4 und erneute Installation belegt); Wiedergabe, HomePods und Liedtext bestätigt. Die HA-Integration lädt nach Install/Rollback erst nach einem HA-Neustart.

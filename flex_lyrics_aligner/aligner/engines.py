@@ -13,7 +13,6 @@ from .session import SR, SR_IN
 
 _LOGGER = logging.getLogger("aligner.engines")
 MODEL_DIR = Path(os.environ.get("ALIGNER_MODEL_DIR", "/models"))
-EMIT_WINDOW = int(os.environ.get("ALIGNER_EMIT_WINDOW", "15"))   # s je Modellfenster beim Lauf über den ganzen Titel
 LONG_AUDIO = 45.0   # s: längere Stücke (ganzer Titel) werden in Fenstern verarbeitet
 SEPARATION_MODEL = os.environ.get("ALIGNER_SEPARATION_MODEL", "UVR-MDX-NET-Voc_FT.onnx")
 
@@ -94,9 +93,7 @@ class MmsAligner:
         from ctc_forced_aligner import generate_emissions
         peak = float(np.abs(wav16).max()) or 1.0
         wav = (wav16 / peak * 0.9).astype(np.float32)
-        # Kurze Fenster sind je Audio-Sekunde billiger (Aufmerksamkeit wächst mit der Fensterlänge, und der
-        # Titel wird sonst auf volle Fenster plus Rand aufgefüllt); 2 s Rand vermeiden Sprünge an den Kanten.
-        return generate_emissions(self.model, wav, window_length=max(5, EMIT_WINDOW), context_length=2, batch_size=1)
+        return generate_emissions(self.model, wav, window_length=30, context_length=2, batch_size=1)
 
     def align_slice(self, emissions: np.ndarray, stride: float, a: float, e: float, text: str, language: str):
         """Zeile aus den Emissionen des ganzen Titels anlegen; Zeiten relativ zu a (wie align())."""

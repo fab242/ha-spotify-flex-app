@@ -1,0 +1,87 @@
+# HA-App „Flex Lyrics Aligner“: Logiktests, Ende-zu-Ende auf amd64, Bau auf arm64 (wie HA Yellow).
+# Veröffentlicht nichts: kein Registry-Login, kein Push, kein Release.
+name: Aligner-App (Tests und Bau, ohne Veröffentlichung)
+
+on:
+  pull_request:
+    paths:
+      - "flex_lyrics_aligner/**"
+      - "tests_aligner/**"
+      - ".github/workflows/aligner-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  logic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout ohne gespeicherte Zugangsdaten
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Logik- und App-Tests
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          .venv/bin/pip install numpy scipy aiohttp pytest soundfile
+          PYTHONPATH=flex_lyrics_aligner .venv/bin/python -m pytest -q tests_aligner
+
+  amd64:
+    needs: logic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout ohne gespeicherte Zugangsdaten
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: App-Image bauen (lokal)
+        run: CI_TAIL=60 tests_aligner/ci_step.sh "Image bauen" docker build --progress=plain -t aligner-app:test flex_lyrics_aligner
+      - name: Testlied erzeugen
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y espeak-ng
+          python3 -m venv /tmp/songenv
+          /tmp/songenv/bin/pip install numpy scipy soundfile
+          tests_aligner/ci_step.sh "Testlied" /tmp/songenv/bin/python tests_aligner/make_song.py /tmp/song
+      - name: Start wie in HA (Optionen aus /data/options.json, 2 Kerne)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/appdata && echo '{"threads": 2}' > /tmp/appdata/options.json
+          docker run -d --name al --cpus 2 -v /tmp/appdata:/data -p 8770:8770 aligner-app:test
+      - name: Ende-zu-Ende, ganzer Titel in einer Anfrage (Weg A)
+        run: tests_aligner/ci_step.sh "Ganzer Titel" /tmp/songenv/bin/python tests_aligner/e2e_client.py /tmp/song http://127.0.0.1:8770 --strict --batch
+      - name: Ende-zu-Ende, eigener Text ohne Zeitstempel
+        run: tests_aligner/ci_step.sh "Ohne Zeitstempel" /tmp/songenv/bin/python tests_aligner/e2e_client.py /tmp/song http://127.0.0.1:8770 --strict --untimed
+      - name: Speicherbedarf des Containers (Richtwert, amd64)
+        if: always()
+        run: docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}' al || true
+      - name: Container-Protokoll
+        if: always()
+        run: CI_TAIL=40 tests_aligner/ci_step.sh "Container-Protokoll" docker logs al || true
+
+  arm64:
+    needs: logic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout ohne gespeicherte Zugangsdaten
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: arm64-Emulation (Ubuntu-Pakete)
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y qemu-user-static binfmt-support
+          sudo update-binfmts --enable qemu-aarch64 || true
+      - name: App-Image für arm64 bauen (wie HA Yellow)
+        run: CI_TAIL=60 tests_aligner/ci_step.sh "arm64 bauen" docker build --progress=plain --platform linux/arm64 -t aligner-app:arm64 flex_lyrics_aligner
+      - name: Architektur und Laufzeit im Image prüfen
+        run: |
+          set -euo pipefail
+          out="$(docker run --rm --platform linux/arm64 aligner-app:arm64 python -c 'import platform, onnxruntime, aligner; print(platform.machine(), onnxruntime.__version__, aligner.VERSION)')"
+          echo "$out"
+          [[ "$out" == aarch64\ * ]]

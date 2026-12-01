@@ -2,8 +2,11 @@ import asyncio
 import io
 import json
 import os
+import shutil
 import tarfile
+import threading
 import time
+from datetime import datetime, timezone
 
 import pytest
 
@@ -371,3 +374,188 @@ def test_loop_survives_unreadable_exit_file(tmp_path, state):
 
     asyncio.run(run())
     assert mgr.status()["problem"] == "nokey"
+
+
+# --- Schlussprüfung ------------------------------------------------------------------------------
+
+class _Resp(io.BytesIO):
+    """HTTP-Antwort mit Kopfzeilen für fetch()."""
+
+    def __init__(self, data, headers):
+        super().__init__(data)
+        self.headers = headers
+
+
+def _tarball_at(script: str, mtime: int) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        data = script.encode()
+        info = tarfile.TarInfo("soloist_release/soloist")
+        info.size, info.mode, info.mtime = len(data), 0o755, mtime
+        tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _ts(year, month, day):
+    return datetime(year, month, day, tzinfo=timezone.utc).timestamp()
+
+
+def test_expiry_uses_last_modified_header(tmp_path, state):
+    built = _ts(2026, 10, 1)
+    payload = _tarball_at("#!/bin/sh\necho soloist 1.2.3\n", int(_ts(2026, 9, 1)))
+    hdr = {"Last-Modified": "Thu, 01 Oct 2026 00:00:00 GMT"}
+    res = fetch(tmp_path / "soloist", "u", opener=lambda url, timeout=0: _Resp(payload, hdr))
+    assert res["error"] is None
+    mgr = _manager(tmp_path, state, now=lambda: built + 10 * DAY)
+    assert mgr.status()["expires_at"] == built + 90 * DAY   # Header gewinnt vor Archivdatum
+    assert mgr.status()["days_left"] == 80
+
+
+def test_expiry_uses_newest_tar_member_mtime_without_header(tmp_path, state):
+    built = _ts(2026, 10, 1)
+    payload = _tarball_at("#!/bin/sh\necho soloist 1.2.3\n", int(built))
+    fetch(tmp_path / "soloist", "u", opener=lambda url, timeout=0: _Resp(payload, {}))
+    mgr = _manager(tmp_path, state, now=lambda: built + 30 * DAY)
+    assert mgr.status()["expires_at"] == built + 90 * DAY
+
+
+def test_expiry_falls_back_to_fetch_time(tmp_path, state):
+    now = time.time()
+    fetch(tmp_path / "soloist", "u", opener=_opener(_script("1.2.3")))   # Archiv-mtime 0: unbrauchbar
+    assert not (tmp_path / "soloist/releases/1.2.3/built_at").exists()
+    mgr = _manager(tmp_path, state, now=lambda: now)
+    assert abs(mgr.status()["expires_at"] - (now + 90 * DAY)) < 5
+
+
+def test_implausible_dates_are_ignored(tmp_path, state):
+    now = time.time()
+    payload = _tarball_at("#!/bin/sh\necho soloist 1.2.3\n", int(now + 400 * DAY))   # Zukunft
+    hdr = {"Last-Modified": "Mon, 01 Jan 1990 00:00:00 GMT"}
+    fetch(tmp_path / "soloist", "u", opener=lambda url, timeout=0: _Resp(payload, hdr))
+    assert not (tmp_path / "soloist/releases/1.2.3/built_at").exists()
+
+
+def test_failed_first_download_retries_with_backoff(tmp_path, state):
+    clock = {"t": 0.0}
+    mgr = SoloistManager(tmp_path / "soloist", playing=lambda: False, notify=lambda *a: asyncio.sleep(0),
+                         opener=_opener(b"kein archiv"), restart=lambda: None, monotonic=lambda: clock["t"])
+    attempts = []
+    orig = mgr._download
+
+    async def counting():
+        attempts.append(clock["t"])
+        return await orig()
+
+    mgr._download = counting
+
+    async def run():
+        stop = asyncio.Event()
+        task = asyncio.create_task(mgr.loop(stop, poll=0.005))
+        for t in (0, 30, 61, 100, 361, 600, 961, 1500, 1561, 2200):   # 1 min, dann 5, 10, 10 min
+            clock["t"] = float(t)
+            await asyncio.sleep(0.03)
+        stop.set()
+        await asyncio.wait_for(task, 2)
+
+    asyncio.run(run())
+    assert attempts == [0.0, 61.0, 361.0, 961.0, 1561.0, 2200.0]   # erster Versuch, +1, +5, +10, +10, +10 Minuten
+    assert mgr.status()["problem"] == "download"
+
+
+def test_binary_vanishing_triggers_short_retry(tmp_path, state):
+    """on_exit mit fehlendem Programm: nach 1 Minute neu laden statt erst nach 6 Stunden."""
+    clock = {"t": 0.0}
+    _install(tmp_path / "soloist", "1.0.0", 1, time.time())
+    mgr = SoloistManager(tmp_path / "soloist", playing=lambda: False, notify=lambda *a: asyncio.sleep(0),
+                         opener=_opener(_script("1.2.3")), restart=lambda: None, monotonic=lambda: clock["t"])
+    (tmp_path / "soloist/releases/1.0.0/soloist").unlink()   # current zeigt ins Leere
+
+    async def run():
+        stop = asyncio.Event()
+        task = asyncio.create_task(mgr.loop(stop, poll=0.005))
+        await asyncio.sleep(0.05)
+        soloist.EXIT_FILE.write_text("1 1764600000\n")
+        for t in (10, 70, 80):
+            clock["t"] = float(t)
+            await asyncio.sleep(0.05)
+        stop.set()
+        await asyncio.wait_for(task, 2)
+
+    asyncio.run(run())
+    assert mgr.status()["version"] == "1.2.3"
+    assert os.access(tmp_path / "soloist/current", os.X_OK)
+
+
+def test_restart_uses_absolute_s6_path(monkeypatch):
+    calls = []
+    monkeypatch.setattr(soloist.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
+    soloist._restart_service()
+    assert calls == [["/command/s6-svc", "-r", "/run/service/svc-soloist"]]
+
+
+def test_signal_exit_is_not_a_crash(tmp_path, state):
+    _install(tmp_path / "soloist", "1.0.0", 1, time.time())
+    mgr = _manager(tmp_path, state)
+    ts = int(time.time())
+    for i in range(5):
+        mgr.on_exit(f"256 {ts + i}")
+    assert mgr.status()["problem"] is None
+    assert mgr.status()["last_exit"]["code"] == 256
+    assert state["notes"] == []
+
+
+def test_activation_resets_shell_counter(tmp_path, state):
+    now = time.time()
+    base = tmp_path / "soloist"
+    _install(base, "1.0.0", 80, now)
+    soloist.FAILS_FILE.write_text("3\n")
+    mgr = _manager(tmp_path, state, now=lambda: now)
+    asyncio.run(mgr.check())
+    assert state["restarts"] == [1]
+    assert soloist.FAILS_FILE.read_text().strip() == "0"
+
+
+def test_old_releases_are_pruned_to_current_and_previous(tmp_path, state):
+    now = time.time()
+    base = tmp_path / "soloist"
+    _install(base, "0.9.0", 85, now)
+    _install(base, "1.0.0", 80, now)
+    (base / "current").unlink()
+    soloist._point_current(base, "1.0.0")
+    mgr = _manager(tmp_path, state, now=lambda: now)
+    asyncio.run(mgr.check())   # wechselt auf 1.2.3
+    assert sorted(p.name for p in (base / "releases").iterdir()) == ["1.0.0", "1.2.3"]
+
+
+def test_dangling_current_after_restore_is_downloaded_again(tmp_path, state):
+    base = tmp_path / "soloist"
+    _install(base, "1.2.3", 1, time.time())
+    shutil.rmtree(base / "releases")   # Sicherung ohne releases/ wiederhergestellt
+    mgr = _manager(tmp_path, state)
+    assert not mgr._binary_ok()
+    asyncio.run(mgr.ensure())
+    assert mgr._binary_ok() and mgr.status()["problem"] is None
+    assert state["notes"] == []
+
+
+def test_ensure_and_check_do_not_overlap(tmp_path, state):
+    active, peak = [0], [0]
+    lock = threading.Lock()
+    payload = _script("1.2.3")
+
+    def opener(url, timeout=0):
+        with lock:
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+        time.sleep(0.1)
+        with lock:
+            active[0] -= 1
+        return io.BytesIO(payload)
+
+    mgr = _manager(tmp_path, state, opener=opener)
+
+    async def run():
+        await asyncio.gather(mgr.ensure(), mgr.check(force=True), mgr.check(force=True))
+
+    asyncio.run(run())
+    assert peak[0] == 1

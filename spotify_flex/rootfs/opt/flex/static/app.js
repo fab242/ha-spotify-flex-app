@@ -384,12 +384,19 @@ document.addEventListener("keydown", (ev) => {
   $(`.eq-dot[data-band="${band}"]`)?.focus({ preventScroll: true });
 });
 
+const SOLOIST_PROBLEMS = {
+  nokey: "Soloist-API-Schlüssel fehlt – bitte in der App-Konfiguration eintragen",
+  download: "Soloist konnte nicht geladen werden – Download wird erneut versucht",
+  expired: "Soloist-Version abgelaufen – neue Version wird geladen",
+  crashing: "Soloist startet nicht – Schlüssel und Log prüfen",
+};
+
 function viewSoloist() {
   const st = S.state, so = st.soloist;
   const paired = st.receiver.paired !== undefined ? st.receiver.paired : st.receiver.logged_in;
   const days = so && so.days_left;
   const daysText = days === null || days === undefined ? "unbekannt" : days < 0 ? "abgelaufen" : `${days} ${days === 1 ? "Tag" : "Tage"}`;
-  const problem = so && so.problem ? `<p class="desc err">${esc(so.problem)}</p>` : "";
+  const problem = so && so.problem ? `<p class="desc err">${esc(SOLOIST_PROBLEMS[so.problem] || so.problem)}</p>` : "";
   const ready = so && so.update_ready ? `<p class="desc">Ein Update ist geladen und wird nach der Wiedergabe eingespielt.</p>` : "";
   return `<section class="card"><h2>Soloist <span class="state ${paired ? "ok-text" : "err"}">${paired ? "gekoppelt" : "nicht gekoppelt"}</span></h2>
       ${so ? `<dl class="kv"><dt>Version</dt><dd>${esc(so.version || "unbekannt")}</dd>
@@ -537,7 +544,9 @@ document.addEventListener("click", async (ev) => {
     case "soloist-check": return once("soloist", async () => {
       S.state.soloist = await api("api/soloist/check", { method: "POST" });
       render();
-      toast(S.state.soloist.problem ? "Prüfung beendet – siehe Hinweis." : "Soloist ist geprüft.");
+      const err = S.state.soloist.error;
+      if (err) toast(`Prüfung fehlgeschlagen: ${err}`, true);
+      else toast(S.state.soloist.problem ? "Prüfung beendet – siehe Hinweis." : "Soloist ist geprüft.");
     });
     case "rs-cur": return once("rs", async () => {
       S.reset.preview = await api("api/lyrics/reset", { method: "POST", body: { kind: "current" } });

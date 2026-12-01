@@ -127,9 +127,6 @@ class App:
 
     async def bridge(self) -> None:
         """Install/refresh the bundled HA integration and announce the app via discovery."""
-        if self.options.get("ha_integration", True) is False:
-            self.integration = "disabled"
-            return
         try:
             self.integration = await asyncio.get_running_loop().run_in_executor(
                 None, hassbridge.install_integration)
@@ -381,7 +378,6 @@ class App:
                 "status_available": self.status is not None,
                 "login_state": "authenticated" if logged_in else "unconfirmed",
                 "dealer_connection": "unverified",
-                "zeroconf_enabled": self.options.get("zeroconf", False) is True,
             },
             "web": {"configured": self.auth.configured, "connected": self.auth.connected,
                     "redirect_uri": REDIRECT_URI},
@@ -725,7 +721,7 @@ def build_app() -> web.Application:
         except EqError as err:
             raise SpotifyError(str(err), 400) from err
 
-    # ---- receiver settings (device name, quality, normalisation)
+    # ---- Einstellungen (Gerätename, Versatz)
     @r.get("/api/config/app")
     async def api_cfg_app(_request):
         return ok({"settings": appopts.editable_settings(flex.options),
@@ -747,8 +743,8 @@ def build_app() -> web.Application:
             return web.json_response({"error": "Während der Wiedergabe wird nicht aktualisiert. "
                                                "Bitte nach dem Ende oder einer Pause erneut prüfen.",
                                       "status": 409}, status=409)
-        await flex.soloist.check(force=True)
-        return ok(flex.soloist.status())
+        result = await flex.soloist.check(force=True)
+        return ok({**flex.soloist.status(), "error": (result or {}).get("error")})
 
     @r.post("/api/config/speakers/{oid}/pair")
     async def api_cfg_speaker_pair(request):

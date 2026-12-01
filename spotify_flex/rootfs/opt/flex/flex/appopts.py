@@ -103,7 +103,7 @@ async def restart_receiver() -> bool:
 async def apply(session: aiohttp.ClientSession, options: dict, changes: dict) -> tuple[dict, bool]:
     """Save changes; returns (new options, Soloist restarted). Nur ein neuer Gerätename startet neu."""
     clean = validate(changes)
-    current = {**editable_settings(options)}
+    current = editable_settings(options)
     changed = {k: v for k, v in clean.items() if current[k] != v}
     if not changed:
         return options, False

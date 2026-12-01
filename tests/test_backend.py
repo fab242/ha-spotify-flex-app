@@ -98,9 +98,9 @@ def test_backend_flow(tmp_path, monkeypatch):
         monkeypatch.setattr(groups, "GROUPS_FILE", str(tmp_path / "groups.json"))
         monkeypatch.setattr(hassbridge, "API_TOKEN_FILE", str(tmp_path / "api_token"))
         monkeypatch.setattr(speakercfg, "SPEAKERS_FILE", str(tmp_path / "speakers.json"))
-        (tmp_path / "opt.json").write_text(json.dumps({"client_id": "abc123", "device_name": "Home Flex",
-                                                       "ha_integration": False}))
+        (tmp_path / "opt.json").write_text(json.dumps({"client_id": "abc123", "device_name": "Home Flex"}))
         monkeypatch.setattr(server.SoloistManager, "loop", _idle_loop)  # kein Soloist-Download im Test
+        monkeypatch.setattr(hassbridge, "install_integration", lambda: "current")
         runners = []
         for factory, port in ((fake_soloist, 8771), (fake_owntone, 3689)):
             runner = web.AppRunner(await factory())
@@ -142,7 +142,6 @@ def test_backend_flow(tmp_path, monkeypatch):
                     "status_available": True,
                     "login_state": "authenticated",
                     "dealer_connection": "unverified",
-                    "zeroconf_enabled": False,
                 }
                 assert st["web"] == {"configured": True, "connected": False, "redirect_uri": "http://127.0.0.1:8765/callback"}
                 assert st["player"]["track"]["name"] == "Closer" and st["player"]["playing"] is True
@@ -267,8 +266,7 @@ def test_device_id_endpoints_use_own_device(tmp_path, monkeypatch):
         monkeypatch.setattr(api_mod.SpotifyClient, "play", play)
         monkeypatch.setattr(api_mod.SpotifyClient, "playlist_items", playlist_items)
         monkeypatch.setattr(lyricsync.LyricSync, "pending", pending)
-        (tmp_path / "opt.json").write_text(json.dumps({"client_id": "abc123", "device_name": "Home Flex",
-                                                       "ha_integration": False}))
+        (tmp_path / "opt.json").write_text(json.dumps({"client_id": "abc123", "device_name": "Home Flex"}))
         runners = []
         for factory, port in ((fake_soloist, 8771), (fake_owntone, 3689)):
             runner = web.AppRunner(await factory())
@@ -317,8 +315,9 @@ def test_soloist_check_endpoint(tmp_path, monkeypatch):
         monkeypatch.setattr(groups, "GROUPS_FILE", str(tmp_path / "groups.json"))
         monkeypatch.setattr(hassbridge, "API_TOKEN_FILE", str(tmp_path / "api_token"))
         monkeypatch.setattr(speakercfg, "SPEAKERS_FILE", str(tmp_path / "speakers.json"))
-        (tmp_path / "opt.json").write_text(json.dumps({"device_name": "Home Flex", "ha_integration": False}))
+        (tmp_path / "opt.json").write_text(json.dumps({"device_name": "Home Flex"}))
         monkeypatch.setattr(server.SoloistManager, "loop", _idle_loop)
+        monkeypatch.setattr(hassbridge, "install_integration", lambda: "current")
         forced = []
 
         async def check(_self, force=False):
@@ -350,7 +349,7 @@ def test_soloist_check_endpoint(tmp_path, monkeypatch):
                 playing["value"] = False
                 async with s.post(base + "api/soloist/check") as r:
                     res = await r.json()
-                    assert r.status == 200 and forced == [True]
+                    assert r.status == 200 and forced == [True] and res["error"] is None
                     assert set(res) >= {"version", "days_left", "update_ready", "problem"}
         finally:
             await runner.cleanup()

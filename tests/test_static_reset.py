@@ -18,3 +18,11 @@ def test_reset_is_sent_only_after_the_confirmation_button():
     first, _, rest = js.partition('case "rs-yes"')
     assert "token:" not in first                    # das Token wird erst im Zweig der Bestätigung gesendet
     assert "token:" in rest
+
+
+def test_soloist_problem_codes_have_german_texts():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    block = js.partition("const SOLOIST_PROBLEMS")[2].partition("};")[0]
+    for code in ("nokey", "download", "expired", "crashing"):
+        assert f"{code}: " in block
+    assert "Schlüssel fehlt" in block and "SOLOIST_PROBLEMS[so.problem] || so.problem" in js

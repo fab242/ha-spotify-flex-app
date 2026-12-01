@@ -158,13 +158,19 @@ function render() {
   if (S.tab === "eq" && S.eq) eqRedraw();  // jetzt mit der echten Breite zeichnen
 }
 
+function receiverName(st) { return (st.player && st.player.device_name) || "Home Flex"; }
+
+function pairingHint(st) {
+  return `<p class="desc">In der Spotify-App ‚${esc(receiverName(st))}‘ auswählen, um zu koppeln.</p>`;
+}
+
 function viewAccounts() {
   const st = S.state;
-  const name = (st.player && st.player.device_name) || "Home Flex";
+  const name = receiverName(st);
   const rec = st.receiver.logged_in
     ? `<p class="desc">Gekoppelt. In der Spotify-App heißt der Empfänger „${esc(name)}“.</p>`
     : st.receiver.running
-      ? `<p class="desc">In der Spotify-App ‚${esc(name)}‘ auswählen, um zu koppeln.</p>`
+      ? pairingHint(st)
       : `<p class="desc err">Der Empfänger läuft nicht. Bitte das Protokoll der App prüfen.</p>`;
   let web;
   if (st.web.connected) {
@@ -378,20 +384,33 @@ document.addEventListener("keydown", (ev) => {
   $(`.eq-dot[data-band="${band}"]`)?.focus({ preventScroll: true });
 });
 
-const BITRATE_LABEL = { 96: "Normal – 96 kbit/s", 160: "Hoch – 160 kbit/s", 320: "Sehr hoch – 320 kbit/s" };
+function viewSoloist() {
+  const st = S.state, so = st.soloist;
+  const paired = st.receiver.paired !== undefined ? st.receiver.paired : st.receiver.logged_in;
+  const days = so && so.days_left;
+  const daysText = days === null || days === undefined ? "unbekannt" : days < 0 ? "abgelaufen" : `${days} ${days === 1 ? "Tag" : "Tage"}`;
+  const problem = so && so.problem ? `<p class="desc err">${esc(so.problem)}</p>` : "";
+  const ready = so && so.update_ready ? `<p class="desc">Ein Update ist geladen und wird nach der Wiedergabe eingespielt.</p>` : "";
+  return `<section class="card"><h2>Soloist <span class="state ${paired ? "ok-text" : "err"}">${paired ? "gekoppelt" : "nicht gekoppelt"}</span></h2>
+      ${so ? `<dl class="kv"><dt>Version</dt><dd>${esc(so.version || "unbekannt")}</dd>
+        <dt>Gültig noch</dt><dd>${esc(daysText)}</dd>
+        <dt>Kopplung</dt><dd>${paired ? "mit Spotify gekoppelt" : "nicht gekoppelt"}</dd></dl>` : `<p class="desc">Soloist-Status noch nicht verfügbar.</p>`}
+      ${problem}${ready}${paired ? "" : pairingHint(st)}
+      <div class="btn-row"><button class="btn" data-act="soloist-check">Jetzt prüfen</button></div>
+    </section>`;
+}
 
 function viewReceiver() {
   const a = S.app && S.app.settings;
   if (!a) return `<section class="card"><h2>Spotify-Empfänger</h2><p class="desc">Einstellungen werden geladen …</p></section>`;
-  const rates = (S.app.bitrates || [96, 160, 320]);
+  const [lo, hi] = S.app.offset_range || [-2000, 2000];
   return `<section class="card" id="receiver-cfg"><h2>Spotify-Empfänger</h2>
-      <p class="desc">Gerätename und Klang des Empfängers in der Spotify-App. Beim Speichern startet nur der Empfänger kurz neu – eine laufende Wiedergabe setzt dabei ein paar Sekunden aus.</p>
+      <p class="desc">Gerätename des Empfängers in der Spotify-App. Beim Speichern eines neuen Namens startet nur der Empfänger kurz neu – eine laufende Wiedergabe setzt dabei ein paar Sekunden aus.</p>
       <div class="opt-form">
         <label class="lbl"><span>Gerätename</span><input class="field" data-opt="device_name" value="${esc(a.device_name)}" maxlength="60" required></label>
-        <label class="lbl"><span>Klangqualität</span><select class="field" data-opt="bitrate">${rates.map((r) => `<option value="${r}" ${Number(a.bitrate) === r ? "selected" : ""}>${esc(BITRATE_LABEL[r] || `${r} kbit/s`)}</option>`).join("")}</select></label>
-        <label class="lbl inline"><button class="switch" role="switch" aria-checked="${!!a.normalisation}" data-act="opt-norm"></button><span>Lautstärke-Normalisierung<br><small class="hint">gleicht Lautstärkeunterschiede zwischen Liedern aus</small></span></label>
+        <label class="lbl"><span>Versatz Ton und Anzeige (ms)<br><small class="hint">Feinregler, wenn Liedtext und Ton auseinanderliegen; wirkt sofort</small></span><input class="field" type="number" step="10" min="${lo}" max="${hi}" data-opt="sync_offset_ms" value="${esc(a.sync_offset_ms)}"></label>
       </div>
-      <p class="hint">Zeroconf, Client-ID und Protokollstufe: <b>Einstellungen → Apps → Spotify Flex → Konfiguration</b>.</p>
+      <p class="hint">Client-ID und Soloist-Schlüssel: <b>Einstellungen → Apps → Spotify Flex → Konfiguration</b>.</p>
     </section>`;
 }
 
@@ -422,6 +441,7 @@ function viewSystem() {
       <div class="btn-row"><button class="btn" data-act="token">API-Token anzeigen</button></div>
       <p class="hint" id="token-out" hidden></p>
     </section>
+    ${viewSoloist()}
     ${viewReceiver()}
     ${viewReset()}
     <section class="card"><h2>Netzwerk</h2>${netHtml}</section>`;
@@ -514,7 +534,11 @@ document.addEventListener("click", async (ev) => {
       render();
       return eqSend({ preset: p.id }, true);
     }
-    case "opt-norm": return once("opt", () => saveApp({ normalisation: !S.app.settings.normalisation }));
+    case "soloist-check": return once("soloist", async () => {
+      S.state.soloist = await api("api/soloist/check", { method: "POST" });
+      render();
+      toast(S.state.soloist.problem ? "Prüfung beendet – siehe Hinweis." : "Soloist ist geprüft.");
+    });
     case "rs-cur": return once("rs", async () => {
       S.reset.preview = await api("api/lyrics/reset", { method: "POST", body: { kind: "current" } });
       S.reset.kind = "current"; render();
@@ -555,7 +579,8 @@ document.addEventListener("change", (ev) => {
   if (t.dataset.actSelect === "rs-pl-pick") { S.reset.pl = t.value; return; }
   if (t.dataset.opt) {
     const key = t.dataset.opt;
-    const value = key === "bitrate" ? Number(t.value) : t.value.trim();
+    const value = key === "sync_offset_ms" ? Number(t.value) : t.value.trim();
+    if (key === "sync_offset_ms" && (t.value === "" || !Number.isInteger(value))) { toast("Der Versatz muss eine ganze Zahl sein.", true); t.value = S.app.settings.sync_offset_ms; return; }
     if (key === "device_name" && !value) { toast("Der Gerätename darf nicht leer sein.", true); t.value = S.app.settings.device_name; return; }
     once("opt", () => saveApp({ [key]: value }));
     return;

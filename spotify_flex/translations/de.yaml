@@ -1,33 +1,25 @@
 configuration:
   device_name:
     name: Gerätename
-    description: Unter diesem Namen erscheint der Empfänger bei Spotify.
+    description: Unter diesem Namen erscheint der Empfänger in der Spotify-App. Eine Änderung startet den Empfänger kurz neu.
   client_id:
     name: Client-ID
     description: Client-ID deiner App aus dem Spotify-Entwickler-Dashboard (für Bibliothek, Playlists und Suche). Kein Secret nötig.
-  bitrate:
-    name: Bitrate
-    description: Streaming-Qualität in kbit/s.
-  normalisation:
-    name: Lautstärke angleichen
-    description: Gleicht laute und leise Titel an (Spotify-Normalisierung).
-  zeroconf:
-    name: Im Netzwerk sichtbar
-    description: Zusätzlich per Zeroconf in der Spotify-App im WLAN anbieten.
-  log_level:
-    name: Protokollstufe
-  ha_integration:
-    name: Home-Assistant-Player
-    description: Installiert die Integration „Spotify Flex Player“ (Player, Lautsprecher, Gruppen als Entitäten für Kacheln und Automationen).
-  lyrics_aligner_url:
-    name: Liedtext-Analyse (Adresse)
-    description: Adresse des Containers flex-lyrics-aligner im Heimnetz, z. B. http://192.168.0.20:8770. Dann sitzen Zeilen und springender Punkt exakt auf dem Gesang. Leer = aus.
-  lyrics_aligner_token:
-    name: Liedtext-Analyse (Token)
-    description: Nur nötig, wenn im Container ALIGNER_TOKEN gesetzt ist.
+  soloist_api_key:
+    name: Soloist-API-Schlüssel
+    description: Schlüssel für den Spotify-Empfänger Soloist. Lege ihn selbst im Spotify-Entwicklerportal an und trage ihn hier ein; er wird nie vorausgefüllt und nur für den Empfänger verwendet.
   lyrics_only_playlists:
     name: Liedtext-Analyse nur für Playlist-Titel
     description: Nur Titel analysieren, die in deinen eigenen Playlists oder in den Lieblingssongs stehen. Neu hinzugefügte Titel sind beim nächsten Abspielen dabei. Aus = jeder gespielte Titel.
   lyrics_extra_sources:
     name: Weitere Liedtext-Quellen
     description: Findet lrclib.net keinen Liedtext, wird zusätzlich bei Netease Cloud Music gesucht (inoffizielle Schnittstelle; Titel, Künstler und Länge werden dorthin gesendet). Aus = nur lrclib.net.
+  lyrics_analysis:
+    name: Liedtext-Analyse
+    description: Analysiert Titel in der App, damit Zeilen und springender Punkt genau auf dem Gesang sitzen. Aus = Liedtext nur nach den Zeitmarken der Quelle.
+  analysis_threads:
+    name: Analyse-Threads
+    description: Wie viele Titel gleichzeitig analysiert werden (1 bis 4). Weniger Threads schonen den Prozessor, mehr beschleunigen die Analyse.
+  sync_offset_ms:
+    name: Versatz Ton und Anzeige (ms)
+    description: Feinregler, wenn Liedtext und Ton hörbar auseinanderliegen. Positiv = Anzeige später, negativ = früher (-2000 bis 2000). Wirkt sofort ohne Neustart.

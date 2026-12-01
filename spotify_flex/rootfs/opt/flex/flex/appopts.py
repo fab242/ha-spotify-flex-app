@@ -1,8 +1,8 @@
-"""Receiver settings editable on the configuration page (device name, quality, normalisation).
+"""Einstellungen von Empfänger und Feinregler auf der Konfigurationsseite (Gerätename, Versatz).
 
-The values stay the app options of Home Assistant (single source of truth, also visible under
-Einstellungen -> Apps -> Spotify Flex -> Konfiguration). Saving writes them to the Supervisor and
-restarts only the Spotify receiver (Soloist, reads the device name at start) - not the app.
+Die Werte bleiben App-Optionen von Home Assistant (einzige Quelle, auch sichtbar unter
+Einstellungen -> Apps -> Spotify Flex -> Konfiguration). Speichern schreibt sie an den Supervisor;
+nur ein neuer Gerätename startet Soloist neu (er liest ihn beim Start), der Versatz wirkt sofort.
 """
 from __future__ import annotations
 
@@ -19,9 +19,12 @@ from .const import OPTIONS_FILE, SOLOIST_SERVICE, SUPERVISOR_URL
 
 _LOGGER = logging.getLogger("flex.appopts")
 
-BITRATES = (96, 160, 320)
-DEFAULTS = {"device_name": "Home Flex", "bitrate": 320, "normalisation": True}
+DEFAULTS = {"device_name": "Home Flex"}
 NAME_MAX = 60
+OFFSET_MIN, OFFSET_MAX = -2000, 2000
+# Optionen früherer Versionen: im Schema nicht mehr vorhanden, werden beim Speichern entfernt.
+REMOVED = ("bitrate", "normalisation", "zeroconf", "log_level", "ha_integration",
+           "lyrics_aligner_url", "lyrics_aligner_token")
 
 
 class OptionsError(ValueError):
@@ -29,12 +32,19 @@ class OptionsError(ValueError):
 
 
 def receiver_settings(options: dict) -> dict:
-    out = {key: options.get(key, default) for key, default in DEFAULTS.items()}
-    try:  # the Supervisor keeps list(96|160|320) options as strings
-        out["bitrate"] = int(out["bitrate"])
+    return {key: options.get(key) or default for key, default in DEFAULTS.items()}
+
+
+def sync_offset(options: dict) -> int:
+    try:
+        return int(options.get("sync_offset_ms") or 0)
     except (TypeError, ValueError):
-        out["bitrate"] = DEFAULTS["bitrate"]
-    return out
+        return 0
+
+
+def editable_settings(options: dict) -> dict:
+    """Was die App-Seite anzeigt und ändern darf (nie Schlüssel oder Client-ID)."""
+    return {**receiver_settings(options), "sync_offset_ms": sync_offset(options)}
 
 
 def validate(changes: dict) -> dict:
@@ -48,18 +58,15 @@ def validate(changes: dict) -> dict:
         if any(c in name for c in '"\\') or any(ord(c) < 32 for c in name):
             raise OptionsError("Der Gerätename enthält ungültige Zeichen.")
         out["device_name"] = name
-    if "bitrate" in changes:
+    if "sync_offset_ms" in changes:
+        raw = changes["sync_offset_ms"]
         try:
-            rate = int(changes["bitrate"])
+            offset = int(raw) if not isinstance(raw, bool) else None
         except (TypeError, ValueError):
-            rate = 0
-        if rate not in BITRATES:
-            raise OptionsError("Klangqualität muss 96, 160 oder 320 kbit/s sein.")
-        out["bitrate"] = rate
-    if "normalisation" in changes:
-        if not isinstance(changes["normalisation"], bool):
-            raise OptionsError("Lautstärke-Normalisierung muss an oder aus sein.")
-        out["normalisation"] = changes["normalisation"]
+            offset = None
+        if offset is None or not OFFSET_MIN <= offset <= OFFSET_MAX:
+            raise OptionsError(f"Der Versatz muss eine ganze Zahl zwischen {OFFSET_MIN} und {OFFSET_MAX} ms sein.")
+        out["sync_offset_ms"] = offset
     return out
 
 
@@ -94,14 +101,13 @@ async def restart_receiver() -> bool:
 
 
 async def apply(session: aiohttp.ClientSession, options: dict, changes: dict) -> tuple[dict, bool]:
-    """Save changes; returns (new options, receiver restarted)."""
+    """Save changes; returns (new options, Soloist restarted). Nur ein neuer Gerätename startet neu."""
     clean = validate(changes)
-    current = receiver_settings(options)
-    if not clean or all(current[k] == v for k, v in clean.items()):
+    current = {**editable_settings(options)}
+    changed = {k: v for k, v in clean.items() if current[k] != v}
+    if not changed:
         return options, False
-    merged = {**options, **clean}
-    if "bitrate" in merged:  # schema list(...) -> the Supervisor expects the string form
-        merged["bitrate"] = str(merged["bitrate"])
+    merged = {k: v for k, v in {**options, **clean}.items() if k not in REMOVED}
     await push_supervisor(session, merged)
     try:  # Supervisor writes options.json only on the next start - keep ours in step
         tmp = Path(OPTIONS_FILE + ".tmp")
@@ -109,4 +115,4 @@ async def apply(session: aiohttp.ClientSession, options: dict, changes: dict) ->
         tmp.replace(OPTIONS_FILE)
     except OSError as err:
         _LOGGER.warning("could not update %s: %s", OPTIONS_FILE, err)
-    return merged, await restart_receiver()
+    return merged, "device_name" in changed and await restart_receiver()

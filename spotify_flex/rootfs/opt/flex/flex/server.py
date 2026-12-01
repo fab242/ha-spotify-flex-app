@@ -82,7 +82,7 @@ class App:
         self.sync_wake: asyncio.Event | None = None
         self.latency = deque(maxlen=15)
         # eine Uhr für die hörbare Position: Soloist-Position − Latenz + Nutzerversatz
-        self.clock = Clock(self.latency_ms, lambda: int(self.options.get("sync_offset_ms") or 0))
+        self.clock = Clock(self.latency_ms, lambda: appopts.sync_offset(self.options))
         try:
             saved = json.loads(LATENCY_FILE.read_text()).get("latency_ms")
             if isinstance(saved, (int, float)) and 0 <= saved <= 12000:
@@ -373,7 +373,8 @@ class App:
         groups = self.groups.all()
         return {
             "version": VERSION,
-            "receiver": {"running": receiver_ok, "logged_in": logged_in},
+            "receiver": {"running": receiver_ok, "logged_in": logged_in, "paired": logged_in},
+            "soloist": self.soloist.status() if self.soloist else None,
             "receiver_diagnostics": {
                 # Verbindung zu Soloist und Anmeldung beweisen nicht, dass Spotifys Dealer antwortet.
                 "local_api_reachable": receiver_ok,
@@ -727,7 +728,8 @@ def build_app() -> web.Application:
     # ---- receiver settings (device name, quality, normalisation)
     @r.get("/api/config/app")
     async def api_cfg_app(_request):
-        return ok({"settings": appopts.receiver_settings(flex.options), "bitrates": list(appopts.BITRATES)})
+        return ok({"settings": appopts.editable_settings(flex.options),
+                   "offset_range": [appopts.OFFSET_MIN, appopts.OFFSET_MAX]})
 
     @r.put("/api/config/app")
     async def api_cfg_app_set(request):
@@ -736,7 +738,17 @@ def build_app() -> web.Application:
             flex.options, restarted = await appopts.apply(flex.session, flex.options, data)
         except appopts.OptionsError as err:
             raise SpotifyError(str(err), 400) from err
-        return ok({"settings": appopts.receiver_settings(flex.options), "restarted": restarted})
+        return ok({"settings": appopts.editable_settings(flex.options), "restarted": restarted})
+
+    @r.post("/api/soloist/check")
+    async def api_soloist_check(_request):
+        """„Jetzt prüfen“: nur ohne Wiedergabe, weil ein Update Soloist neu startet."""
+        if flex.is_playing():
+            return web.json_response({"error": "Während der Wiedergabe wird nicht aktualisiert. "
+                                               "Bitte nach dem Ende oder einer Pause erneut prüfen.",
+                                      "status": 409}, status=409)
+        await flex.soloist.check(force=True)
+        return ok(flex.soloist.status())
 
     @r.post("/api/config/speakers/{oid}/pair")
     async def api_cfg_speaker_pair(request):

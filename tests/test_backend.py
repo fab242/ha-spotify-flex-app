@@ -136,7 +136,7 @@ def test_backend_flow(tmp_path, monkeypatch):
                     if st["receiver"]["logged_in"] and st["player"]["track"]:
                         break
                     await asyncio.sleep(0.1)
-                assert st["receiver"] == {"running": True, "logged_in": True}
+                assert st["receiver"] == {"running": True, "logged_in": True, "paired": True}
                 assert st["receiver_diagnostics"] == {
                     "local_api_reachable": True,
                     "status_available": True,
@@ -300,6 +300,58 @@ def test_device_id_endpoints_use_own_device(tmp_path, monkeypatch):
                 assert sent["play"] == [("dev-1", {"uris": ["spotify:track:T9"]})]
                 async with s.get(base + "api/state") as r:
                     assert (await r.json())["player"]["device_id"] == "dev-1"
+        finally:
+            await runner.cleanup()
+            for rn in runners:
+                await rn.cleanup()
+
+    asyncio.run(run())
+
+
+def test_soloist_check_endpoint(tmp_path, monkeypatch):
+    """„Jetzt prüfen“: während der Wiedergabe 409 mit Hinweis, sonst erzwungene Prüfung und Status."""
+    async def run():
+        monkeypatch.setattr(const, "TOKEN_FILE", str(tmp_path / "tok.json"))
+        monkeypatch.setattr(oauth, "TOKEN_FILE", str(tmp_path / "tok.json"))
+        monkeypatch.setattr(server, "OPTIONS_FILE", str(tmp_path / "opt.json"))
+        monkeypatch.setattr(groups, "GROUPS_FILE", str(tmp_path / "groups.json"))
+        monkeypatch.setattr(hassbridge, "API_TOKEN_FILE", str(tmp_path / "api_token"))
+        monkeypatch.setattr(speakercfg, "SPEAKERS_FILE", str(tmp_path / "speakers.json"))
+        (tmp_path / "opt.json").write_text(json.dumps({"device_name": "Home Flex", "ha_integration": False}))
+        monkeypatch.setattr(server.SoloistManager, "loop", _idle_loop)
+        forced = []
+
+        async def check(_self, force=False):
+            forced.append(force)
+            return {}
+
+        monkeypatch.setattr(server.SoloistManager, "check", check)
+        playing = {"value": True}
+        monkeypatch.setattr(server.App, "is_playing", lambda _self: playing["value"])
+        runners = []
+        for factory, port in ((fake_soloist, 8771), (fake_owntone, 3689)):
+            runner = web.AppRunner(await factory())
+            await runner.setup()
+            await web.TCPSite(runner, "127.0.0.1", port).start()
+            runners.append(runner)
+        runner = web.AppRunner(server.build_app())
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 8099).start()
+        base = "http://127.0.0.1:8099/"
+        try:
+            async with aiohttp.ClientSession() as anon:
+                async with anon.post(base + "api/soloist/check") as r:
+                    assert r.status == 401  # gleiche Schutzschicht wie alle /api/-Routen
+            token = (tmp_path / "api_token").read_text()
+            async with aiohttp.ClientSession(headers={"Authorization": f"Bearer {token}"}) as s:
+                async with s.post(base + "api/soloist/check") as r:
+                    res = await r.json()
+                    assert r.status == 409 and "Wiedergabe" in res["error"] and forced == []
+                playing["value"] = False
+                async with s.post(base + "api/soloist/check") as r:
+                    res = await r.json()
+                    assert r.status == 200 and forced == [True]
+                    assert set(res) >= {"version", "days_left", "update_ready", "problem"}
         finally:
             await runner.cleanup()
             for rn in runners:

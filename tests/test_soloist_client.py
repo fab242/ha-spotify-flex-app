@@ -102,7 +102,8 @@ def test_event_kinds_mapping():
     assert event_kinds({"type": "queue_changed"}) == [] and event_kinds({"type": "?"}) == [] and event_kinds(None) == []
     full = event_kinds(state(), None)  # erster Zustand: neuer Titel + laufend
     assert full == ["metadata", "playing"]
-    assert event_kinds(state(), TRACK_STATE) == ["playing"]  # gleicher Titel
+    assert event_kinds(state(), TRACK_STATE) == []  # gleicher Titel, gleicher Status: nichts Neues
+    assert event_kinds(state(status="paused"), TRACK_STATE) == ["paused"]
     assert event_kinds(state(is_active=False), TRACK_STATE) == ["stopped"]
 
 
@@ -194,6 +195,7 @@ class FakeOwnTone:
         if self.fail_set:
             raise SpotifyError("OwnTone: weg")
         self.volumes.append(percent)
+        self.player_volume = percent  # OwnTone behält, was gesetzt wurde
 
 
 class FakeApi:
@@ -487,7 +489,7 @@ def test_volume_goes_to_owntone_once():
             await rig.fake.push({"type": "volume_changed", "volume": 40})
             await rig.until(lambda: rig.events.count("volume") > n)
             assert rig.owntone.volumes == [40]
-            rig.clock.t += 2.0  # 3 s nach dem eigenen Aufruf: kommt aus der Spotify-App
+            rig.clock.t += 6.0  # 7 s nach dem eigenen Aufruf und nach dem Verbinden: kommt aus der Spotify-App
             await rig.fake.push({"type": "volume_changed", "volume": 55})
             await rig.until(lambda: rig.owntone.volumes == [40, 55])
             assert (await rig.client.status())["volume"] == 55
@@ -603,6 +605,7 @@ def test_status_volume_comes_from_owntone_not_soloist():
         async with rig:
             await rig.until(lambda: "playing" in rig.events)
             assert (await rig.client.status())["volume"] == 35
+            rig.clock.t += 6.0  # Ruhefenster nach dem Verbinden vorbei
             await rig.fake.push({"type": "volume_changed", "volume": 100})  # Spotify-Echo, nicht eigener Aufruf
             await rig.until(lambda: rig.owntone.volumes == [100])
             assert (await rig.client.status())["volume"] == 100
@@ -680,4 +683,84 @@ def test_device_id_none_without_library_login_or_device():
         async with Rig([AUTH_ACTIVE], api=FakeApi([[{"id": "a", "name": "Küche"}]])) as rig:
             await rig.ready()
             assert await rig.client.device_id() is None
+    run(go())
+
+
+# ------------------------------------------------------------------ Schlussprüfung: Lautstärke und Statusereignisse
+
+def test_volume_100_after_connect_is_not_mirrored():
+    """Soloist startet mit -i 100: ein volume_changed direkt nach Verbinden/Koppeln darf OwnTone nicht aufdrehen."""
+    async def go():
+        rig = Rig([AUTH_ACTIVE, state(volume=60)])
+        rig.owntone.player_volume = 35
+        async with rig:
+            await rig.until(lambda: "playing" in rig.events)
+            n = rig.events.count("volume")
+            rig.clock.t += 4.0  # noch innerhalb von 5 s nach dem Verbinden
+            await rig.fake.push({"type": "volume_changed", "volume": 100})
+            await rig.until(lambda: rig.events.count("volume") > n)
+            assert rig.owntone.volumes == []
+            rig.clock.t += 2.0  # 6 s nach dem Verbinden: aktive Eingabe aus der Spotify-App
+            await rig.fake.push({"type": "volume_changed", "volume": 70})
+            await rig.until(lambda: rig.owntone.volumes == [70])
+    run(go())
+
+
+def test_volume_ignored_after_auth_state_and_own_activate():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        async with rig:
+            await rig.until(lambda: "playing" in rig.events)
+            rig.clock.t += 10.0
+            await rig.fake.push({"type": "auth_state", "logged_in": True, "is_active": True, "device_name": "Home Flex"})
+            await rig.fake.push({"type": "volume_changed", "volume": 100})
+            await rig.until(lambda: rig.events.count("volume") >= 1)
+            assert rig.owntone.volumes == []
+            rig.clock.t += 10.0
+            await rig.client.activate()
+            await rig.fake.push({"type": "volume_changed", "volume": 100})
+            await rig.until(lambda: rig.events.count("volume") >= 2)
+            assert rig.owntone.volumes == []
+    run(go())
+
+
+def test_volume_ignored_while_inactive():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        async with rig:
+            await rig.until(lambda: "playing" in rig.events)
+            rig.clock.t += 10.0
+            await rig.fake.push({"type": "device_changed", "is_active": False, "device_name": "Home Flex"})
+            await rig.until(lambda: "inactive" in rig.events)
+            rig.clock.t += 10.0
+            await rig.fake.push({"type": "volume_changed", "volume": 100})
+            await rig.until(lambda: rig.events.count("volume") >= 1)
+            assert rig.owntone.volumes == []
+    run(go())
+
+
+def test_status_volume_follows_owntone_after_refresh_interval():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 35
+        async with rig:
+            await rig.until(lambda: "playing" in rig.events)
+            assert (await rig.client.status())["volume"] == 35
+            rig.owntone.player_volume = 60  # OwnTone ändert sich hinterrücks (Gruppenwechsel, Ansage)
+            rig.clock.t += 2.0
+            assert (await rig.client.status())["volume"] == 35   # zu früh: Zwischenspeicher
+            rig.clock.t += 4.0
+            assert (await rig.client.status())["volume"] == 60
+    run(go())
+
+
+def test_playback_state_repeat_does_not_reemit_status_kind():
+    async def go():
+        async with Rig([AUTH_ACTIVE, TRACK_STATE]) as rig:
+            await rig.until(lambda: "playing" in rig.events)
+            n = rig.events.count("playing")
+            await rig.fake.push({"type": "playback_state", **{k: v for k, v in TRACK_STATE.items() if k != "type"}})
+            await rig.fake.push({"type": "options_changed", "options": {}})
+            await rig.until(lambda: rig.events.count("shuffle_context") >= 1)
+            assert rig.events.count("playing") == n
     run(go())

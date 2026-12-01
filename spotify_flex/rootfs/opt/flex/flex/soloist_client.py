@@ -20,6 +20,8 @@ from .receiver import OwnTone
 _LOGGER = logging.getLogger("flex.soloist_client")
 
 COMMAND_TIMEOUT = 5.0     # Sekunden auf command_result oder error
+VOLUME_QUIET = 5.0        # Sekunden nach Verbinden, auth_state und eigenem activate: Soloists -i 100 nicht übernehmen
+VOLUME_REFRESH = 5.0      # Sekunden, nach denen die OwnTone-Lautstärke für die Anzeige neu gelesen wird
 ECHO_WINDOW = 2.0         # Sekunden, in denen ein volume_changed als Echo des eigenen Aufrufs gilt
 SEEK_TOLERANCE_MS = 1500  # Abweichung zur Vorhersage, ab der position_sync als Sprung gilt
 ACTIVATE_WAIT = 10.0      # so lange auf das Gerät in der Web-API-Geräteliste warten
@@ -160,6 +162,9 @@ def event_kinds(event: Any, previous: dict | None = None) -> list[str]:
         if uri and uri != _dig(previous, "item", "uri"):
             out.append("metadata")
         mapped = _status_kind(event.get("status"), event.get("is_active"))
+        if isinstance(previous, dict) and previous \
+                and mapped == _status_kind(previous.get("status"), previous.get("is_active")):
+            mapped = None   # unveränderter Status (stilles get_state): nicht erneut melden
         return out + ([mapped] if mapped else [])
     if kind == "position_sync":
         new = _dig(event, "position")
@@ -208,6 +213,8 @@ class SoloistClient:
         self._auth: dict | None = None
         self._volume: int | None = None
         self._own_volume_at = float("-inf")
+        self._volume_read_at = float("-inf")   # wann _volume zuletzt aus OwnTone gelesen oder gesetzt wurde
+        self._volume_quiet_until = float("-inf")
         self._activated = False
         self._state_asked = float("-inf")
         self._volume_asked = float("-inf")
@@ -228,12 +235,15 @@ class SoloistClient:
         """Zwischengespeicherter Zustand im alten Format; fehlt er, wird `get_state` angefordert."""
         if not self.connected:
             return None
-        if self._volume is None and self._now() - self._volume_asked >= 3.0:
+        if (self._volume is None or self._now() - self._volume_read_at >= VOLUME_REFRESH) \
+                and self._now() - self._volume_asked >= 3.0:
             self._volume_asked = self._now()
-            try:  # die Anzeige folgt der OwnTone-Gesamtlautstärke, nie Soloists eigener
+            started = self._now()
+            try:  # die Anzeige folgt der OwnTone-Gesamtlautstärke (auch bei Änderungen hinter dem Rücken), nie Soloists eigener
                 vol = _number((await self._owntone.player()).get("volume"))
-                if vol is not None and self._volume is None:
+                if vol is not None and self._volume_read_at <= started:   # kein eigener Aufruf währenddessen
                     self._volume = max(0, min(100, int(vol)))
+                    self._volume_read_at = self._now()
             except SpotifyError:
                 pass
         if self._state is None:
@@ -304,6 +314,7 @@ class SoloistClient:
                 self._pending = None
 
     async def activate(self) -> None:
+        self._volume_quiet_until = self._now() + VOLUME_QUIET   # Soloist meldet danach gern seine eigene 100
         await self._command("activate")
 
     async def play(self, uri: str, skip_to_uri: str | None = None, position: int | None = None) -> None:
@@ -371,6 +382,7 @@ class SoloistClient:
         self._own_volume_at = self._now()  # vor dem Aufruf: das Echo darf nicht zurückgespiegelt werden
         await self._owntone.master_volume(percent)
         self._volume = percent  # erst nach erfolgreichem Aufruf
+        self._volume_read_at = self._now()
 
     async def shuffle(self, on: bool) -> None:
         await self._command("set_shuffle", enabled=bool(on))
@@ -430,9 +442,14 @@ class SoloistClient:
         percent = max(0, min(100, int(value)))
         if self._now() - self._own_volume_at < ECHO_WINDOW:
             return
+        if self._now() < self._volume_quiet_until:
+            return   # kurz nach Verbinden/Koppeln/activate: Soloists Startlautstärke, keine Eingabe des Nutzers
+        if _dig(self._state, "is_active") is False or (self._state is None and _dig(self._auth, "is_active") is False):
+            return   # inaktives Gerät: die Lautstärke gehört nicht zu dieser Wiedergabe
         try:
             await self._owntone.master_volume(percent)
             self._volume = percent
+            self._volume_read_at = self._now()
         except SpotifyError as err:
             _LOGGER.warning("Lautstärke aus Spotify nicht an OwnTone übertragbar: %s", err)
 
@@ -456,6 +473,8 @@ class SoloistClient:
                 _LOGGER.warning("Soloist-Fehler ohne laufenden Befehl: %s", text)
             return
         kinds = event_kinds(msg, self._state)
+        if kind == "auth_state":
+            self._volume_quiet_until = self._now() + VOLUME_QUIET
         self._apply(msg)
         if kind == "playback_changed" and msg.get("status") in ("playing", "paused") \
                 and self._now() - self._state_asked >= 3.0:
@@ -493,6 +512,7 @@ class SoloistClient:
                     delay = self._reconnect_delay
                     self._ws, self._lock, self._pending = ws, asyncio.Lock(), None
                     self._state, self._auth, self._activated = None, None, False
+                    self._volume_quiet_until = self._now() + VOLUME_QUIET
                     await on_event({"type": "receiver_connected", "data": {}})
                     async for raw in ws:
                         if raw.type == aiohttp.WSMsgType.TEXT:

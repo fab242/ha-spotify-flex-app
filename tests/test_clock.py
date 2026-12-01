@@ -122,3 +122,28 @@ def test_soloist_timestamp_in_the_past_is_compensated():
     z, c = bauen()
     c.update("spotify:track:A", 10000, z.w // NS - 500, 1.0)    # Messung war 0,5 s alt
     assert abs(c.source_ms_at(z.mono()) - 10500) <= 5
+
+
+def _schleife(sprung_s):
+    """Echte Schleife: dieselbe Soloist-Meldung (alter Zeitstempel) bei jedem Takt, Wanduhr springt."""
+    z, c = bauen()
+    ts = z.w // NS
+    c.update("spotify:track:A", 10000, ts, 1.0)
+    for _ in range(3):
+        z.weiter(1)
+        assert c.update("spotify:track:A", 10000, ts, 1.0) is None
+    vorher, m0 = c.now_heard_ms(), z.m
+    z.w += sprung_s * 1_000_000_000      # NTP-Sprung
+    z.m += 1_000_000_000
+    assert c.update("spotify:track:A", 10000, ts, 1.0) is None, "kein neuer Anker durch Zeitsprung"
+    assert abs(c.now_heard_ms() - vorher - 1000) <= 5
+    erwartet = 10000 + (z.m - (m0 - 3_000_000_000)) // NS     # nur monotone Zeit seit dem Start
+    assert abs(c.source_ms_at(z.m) - erwartet) <= 5
+
+
+def test_ntp_jump_forward_with_unchanged_report():
+    _schleife(3600)
+
+
+def test_ntp_jump_backward_with_unchanged_report():
+    _schleife(-7200)

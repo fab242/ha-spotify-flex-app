@@ -49,6 +49,8 @@ class Clock:
         self._seq = 0
         # Quelle: (uri, Position in ms zum Zeitpunkt mono_ns, mono_ns, Geschwindigkeit)
         self._src: tuple[str | None, int, int, float] | None = None
+        self._report: tuple | None = None     # zuletzt eingearbeitete Soloist-Meldung (Cache-Schlüssel)
+        self.updated_ns: int | None = None    # monotoner Zeitpunkt der letzten Meldung (für Alterswächter)
 
     # ------------------------------------------------------------ Quelle
     @property
@@ -76,9 +78,14 @@ class Clock:
         """Neue Soloist-Meldung einarbeiten; gibt einen Anker zurück, wenn ein neuer fällig ist."""
         now = self._mono()
         playing = bool(uri) and position_ms is not None and speed > 0
+        self.updated_ns = now
+        report = (uri, position_ms, timestamp_ms, speed)
         if uri is None or position_ms is None:
-            self._src = None
+            self._src, self._report = None, report
+        elif report == self._report and self._src is not None:
+            pass    # dieselbe Meldung: Umrechnung nicht mit neuer Wanduhr-Referenz wiederholen (NTP-Sprung)
         else:
+            self._report = report
             ref = (self._wall(), now)
             at = wall_to_mono(timestamp_ms, ref) if timestamp_ms is not None else now
             self._src = (uri, int(position_ms), min(at, now), float(speed) if playing else 0.0)

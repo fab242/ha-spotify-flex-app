@@ -985,7 +985,10 @@ class LyricSync:
         age = time.time() - at
         elapsed = age                      # seit der Statusmeldung vergangene Zeit
         if self.clock is not None and self.clock.source_uri == track.get("uri"):
-            position, elapsed = self.clock.source_ms_at(time.monotonic_ns()), 0.0   # Quellzeitachse, ohne Latenz
+            now_ns = time.monotonic_ns()
+            position, elapsed = self.clock.source_ms_at(now_ns), 0.0   # Quellzeitachse, ohne Latenz
+            if self.clock.updated_ns is not None:
+                age = (now_ns - self.clock.updated_ns) / 1e9           # Alter monoton, nicht per Wanduhr
         if (not isinstance(position, (int, float)) or not isinstance(duration, int) or
                 duration < 10000 or not isinstance(latency, (int, float)) or
                 not 0 <= latency <= 12000 or not 0 <= age <= 15):

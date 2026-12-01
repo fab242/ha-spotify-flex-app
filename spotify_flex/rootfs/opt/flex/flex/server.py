@@ -860,7 +860,7 @@ def build_app() -> web.Application:
         if data.get("dry_run") or not todo:
             return ok({"count": 0 if not data.get("dry_run") else len(todo), "pending": len(todo),
                        "total": len(uris), "exact": res.get("exact", 0), "started": False})
-        device = (flex.status or {}).get("device_id")
+        device = await flex.receiver.device_id()
         if not device:
             raise SpotifyError("Der Empfänger ist gerade nicht verbunden.", 409)
         await flex.api.play(device, uris=todo[:100])          # Spotify nimmt max. 100 Titel auf einmal
@@ -899,12 +899,12 @@ def build_app() -> web.Application:
     # ---- other Spotify Connect devices (optional hand-over)
     @r.get("/api/devices")
     async def api_devices(_request):
-        return ok({"devices": await flex.api.devices(), "self": (flex.status or {}).get("device_id")})
+        return ok({"devices": await flex.api.devices(), "self": await flex.receiver.device_id()})
 
     @r.post("/api/devices/transfer")
     async def api_transfer(request):
         data = await body(request)
-        target = str(data.get("device_id") or (flex.status or {}).get("device_id") or "")
+        target = str(data.get("device_id") or await flex.receiver.device_id() or "")
         if not target:
             raise ValueError("device_id fehlt")
         await flex.api.transfer(target, bool(data.get("play", True)))

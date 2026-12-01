@@ -70,6 +70,10 @@ async def fake_owntone():
         CALLS.append(("owntone_volume", int(r.query["volume"])))
         return web.Response(status=204)
 
+    async def player(_r):
+        return web.json_response({"state": "pause", "volume": 35})
+
+    app.router.add_get("/api/player", player)
     app.router.add_put("/api/player/volume", master_volume)
     app.router.add_get("/api/outputs", outputs)
     app.router.add_put("/api/outputs/set", set_outputs)
@@ -220,6 +224,82 @@ def test_backend_flow(tmp_path, monkeypatch):
                 async with s.ws_connect(base + "ws?token=" + token) as ws:
                     msg = await ws.receive_json(timeout=5)
                     assert msg["type"] == "status"
+        finally:
+            await runner.cleanup()
+            for rn in runners:
+                await rn.cleanup()
+
+    asyncio.run(run())
+
+
+def test_device_id_endpoints_use_own_device(tmp_path, monkeypatch):
+    """lyrics/play_pending, devices und devices/transfer finden das eigene Gerät über die Web-API-Liste."""
+    from flex import api as api_mod, lyricsync
+
+    async def run():
+        monkeypatch.setattr(const, "TOKEN_FILE", str(tmp_path / "tok.json"))
+        monkeypatch.setattr(oauth, "TOKEN_FILE", str(tmp_path / "tok.json"))
+        monkeypatch.setattr(server, "OPTIONS_FILE", str(tmp_path / "opt.json"))
+        monkeypatch.setattr(groups, "GROUPS_FILE", str(tmp_path / "groups.json"))
+        monkeypatch.setattr(hassbridge, "API_TOKEN_FILE", str(tmp_path / "api_token"))
+        monkeypatch.setattr(speakercfg, "SPEAKERS_FILE", str(tmp_path / "speakers.json"))
+        monkeypatch.setattr(server.SoloistManager, "loop", _idle_loop)
+        monkeypatch.setattr(oauth.WebAuth, "connected", property(lambda _self: True))
+        sent = {"transfer": [], "play": []}
+
+        async def devices(_self):
+            return [{"id": "other", "name": "Küche"}, {"id": "dev-1", "name": "Home Flex"}]
+
+        async def transfer(_self, device_id, play=False):
+            sent["transfer"].append((device_id, play))
+
+        async def play(_self, device_id=None, **kwargs):
+            sent["play"].append((device_id, kwargs))
+
+        async def playlist_items(_self, cid, offset=0):
+            return {"items": [{"type": "track", "playable": True, "uri": "spotify:track:T9"}], "next_offset": None}
+
+        async def pending(_self, uris):
+            return {"available": True, "pending": list(uris), "exact": 0}
+
+        monkeypatch.setattr(api_mod.SpotifyClient, "devices", devices)
+        monkeypatch.setattr(api_mod.SpotifyClient, "transfer", transfer)
+        monkeypatch.setattr(api_mod.SpotifyClient, "play", play)
+        monkeypatch.setattr(api_mod.SpotifyClient, "playlist_items", playlist_items)
+        monkeypatch.setattr(lyricsync.LyricSync, "pending", pending)
+        (tmp_path / "opt.json").write_text(json.dumps({"client_id": "abc123", "device_name": "Home Flex",
+                                                       "ha_integration": False}))
+        runners = []
+        for factory, port in ((fake_soloist, 8771), (fake_owntone, 3689)):
+            runner = web.AppRunner(await factory())
+            await runner.setup()
+            await web.TCPSite(runner, "127.0.0.1", port).start()
+            runners.append(runner)
+        runner = web.AppRunner(server.build_app())
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 8099).start()
+        base = "http://127.0.0.1:8099/"
+        try:
+            token = (tmp_path / "api_token").read_text()
+            async with aiohttp.ClientSession(headers={"Authorization": f"Bearer {token}"}) as s:
+                for _ in range(50):
+                    async with s.get(base + "api/state") as r:
+                        st = await r.json()
+                    if st["receiver"]["logged_in"]:
+                        break
+                    await asyncio.sleep(0.1)
+                async with s.get(base + "api/devices") as r:
+                    assert (await r.json())["self"] == "dev-1"
+                async with s.post(base + "api/devices/transfer", json={}) as r:
+                    assert r.status == 200
+                assert sent["transfer"] == [("dev-1", True)]
+                async with s.post(base + "api/lyrics/play_pending",
+                                  json={"context_uri": "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"}) as r:
+                    res = await r.json()
+                assert r.status == 200 and res["started"] is True
+                assert sent["play"] == [("dev-1", {"uris": ["spotify:track:T9"]})]
+                async with s.get(base + "api/state") as r:
+                    assert (await r.json())["player"]["device_id"] == "dev-1"
         finally:
             await runner.cleanup()
             for rn in runners:

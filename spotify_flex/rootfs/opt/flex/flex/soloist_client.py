@@ -210,6 +210,9 @@ class SoloistClient:
         self._own_volume_at = float("-inf")
         self._activated = False
         self._state_asked = float("-inf")
+        self._volume_asked = float("-inf")
+        self._device_id: str | None = None
+        self._device_id_name: str | None = None
         self._tasks: set[asyncio.Task] = set()
 
     # ------------------------------------------------------------ Zustand
@@ -225,13 +228,48 @@ class SoloistClient:
         """Zwischengespeicherter Zustand im alten Format; fehlt er, wird `get_state` angefordert."""
         if not self.connected:
             return None
+        if self._volume is None and self._now() - self._volume_asked >= 3.0:
+            self._volume_asked = self._now()
+            try:  # die Anzeige folgt der OwnTone-Gesamtlautstärke, nie Soloists eigener
+                vol = _number((await self._owntone.player()).get("volume"))
+                if vol is not None and self._volume is None:
+                    self._volume = max(0, min(100, int(vol)))
+            except SpotifyError:
+                pass
         if self._state is None:
             # Nicht warten: status() läuft auch im Ereignis-Handler, der die Antwort erst liefert.
             if self.logged_in and self._now() - self._state_asked >= 3.0:
                 self._state_asked = self._now()
                 await self._send_quiet("get_state")
             return None
-        return map_status(self._state, self._device_name(), self._volume, self._now() * 1000)
+        out = map_status(self._state, self._device_name(), self._volume, self._now() * 1000)
+        if out is not None:
+            out["volume"] = self._volume  # nie Soloists interne Lautstärke
+            out["device_id"] = self._device_id if self._device_id_name == self._device_name() else None
+        return out
+
+    async def device_id(self) -> str | None:
+        """Web-API-Kennung dieses Geräts (nach Name gesucht, zwischengespeichert); None wenn nicht auffindbar."""
+        name = self._device_name()
+        if self._device_id and self._device_id_name == name:
+            return self._device_id
+        api = self._api()
+        if api is None:
+            return None
+        try:
+            devices = await api.devices()
+        except SpotifyError:
+            return None
+        device = self._match_device(devices, name)
+        if not device:
+            return None
+        self._device_id, self._device_id_name = device["id"], name
+        return self._device_id
+
+    @staticmethod
+    def _match_device(devices: list[dict], name: str) -> dict | None:
+        return next((d for d in devices if d.get("name") == name), None) \
+            or next((d for d in devices if str(d.get("name", "")).casefold() == name.casefold()), None)
 
     def last_position(self) -> tuple[str | None, int, int, float] | None:
         """(uri, position_ms, timestamp_ms, speed) wie gemeldet; speed ist 0 bei Pause/Leerlauf."""
@@ -290,11 +328,11 @@ class SoloistClient:
         name = self._device_name()
 
         def match(devices: list[dict]) -> dict | None:
-            return next((d for d in devices if d.get("name") == name), None) \
-                or next((d for d in devices if str(d.get("name", "")).casefold() == name.casefold()), None)
+            return self._match_device(devices, name)
 
         device = match(await api.devices())
         if device:
+            self._device_id, self._device_id_name = device["id"], name
             return device
         await self.activate()
         waited = 0.0
@@ -303,6 +341,7 @@ class SoloistClient:
             waited += self._activate_poll
             device = match(await api.devices())
             if device:
+                self._device_id, self._device_id_name = device["id"], name
                 return device
         raise SpotifyError(f"Der Empfänger „{name}“ ist bei Spotify nicht aktiv – bitte in der Spotify-App "
                            "einmal auswählen und erneut versuchen.", 409)
@@ -330,8 +369,8 @@ class SoloistClient:
         """Gesamtlautstärke von OwnTone setzen (Soloists eigene Lautstärke wirkt nicht hörbar)."""
         percent = max(0, min(100, int(percent)))
         self._own_volume_at = self._now()  # vor dem Aufruf: das Echo darf nicht zurückgespiegelt werden
-        self._volume = percent
         await self._owntone.master_volume(percent)
+        self._volume = percent  # erst nach erfolgreichem Aufruf
 
     async def shuffle(self, on: bool) -> None:
         await self._command("set_shuffle", enabled=bool(on))
@@ -359,6 +398,7 @@ class SoloistClient:
             if kind == "track_changed":
                 self._state["item"] = msg.get("item")
             elif kind == "playback_changed":
+                self._rebase_position(msg.get("status"))
                 self._state["status"] = msg.get("status")
             elif kind == "volume_changed":
                 self._state["volume"] = msg.get("volume")
@@ -371,15 +411,28 @@ class SoloistClient:
             elif kind == "device_changed":
                 self._state["is_active"] = bool(msg.get("is_active"))
 
+    def _rebase_position(self, status: Any) -> None:
+        """Position vorläufig auf jetzt umrechnen und die Geschwindigkeit aus dem Status setzen, bis die
+        nächste Positionsmeldung kommt (Soloist sendet beim Fortsetzen nicht immer eine)."""
+        if status not in ("playing", "paused"):
+            return
+        now_ms = self._now() * 1000
+        at_now = _predict(_effective_position(self._state), now_ms)
+        if at_now is None:
+            return
+        self._state["position"] = {"position_ms": at_now, "timestamp_ms": now_ms,
+                                   "speed": 1.0 if status == "playing" else 0.0}
+
     async def _mirror_volume(self, value: Any) -> None:
         """Lautstärke aus der Spotify-App auf OwnTone übertragen (außer Echo eines eigenen Aufrufs)."""
         if _number(value) is None:
             return
-        self._volume = max(0, min(100, int(value)))
+        percent = max(0, min(100, int(value)))
         if self._now() - self._own_volume_at < ECHO_WINDOW:
             return
         try:
-            await self._owntone.master_volume(self._volume)
+            await self._owntone.master_volume(percent)
+            self._volume = percent
         except SpotifyError as err:
             _LOGGER.warning("Lautstärke aus Spotify nicht an OwnTone übertragbar: %s", err)
 
@@ -404,6 +457,10 @@ class SoloistClient:
             return
         kinds = event_kinds(msg, self._state)
         self._apply(msg)
+        if kind == "playback_changed" and msg.get("status") in ("playing", "paused") \
+                and self._now() - self._state_asked >= 3.0:
+            self._state_asked = self._now()
+            await self._send_quiet("get_state")
         if kind == "volume_changed":
             await self._mirror_volume(msg.get("volume"))
         elif kind == "device_changed" and msg.get("is_active") and self._state is None:
@@ -425,6 +482,7 @@ class SoloistClient:
             task.cancel()
         self._ws, self._lock, self._pending = None, None, None
         self._state, self._auth = None, None
+        self._volume, self._device_id, self._device_id_name = None, None, None
 
     async def events(self, on_event: Callable[[dict], Awaitable[None]], stop: asyncio.Event) -> None:
         """Dem WebSocket folgen; bei Verbindungsverlust mit Wartezeit neu verbinden, bis `stop` gesetzt ist."""

@@ -184,8 +184,15 @@ class FakeSoloist:
 class FakeOwnTone:
     def __init__(self):
         self.volumes = []
+        self.player_volume = None  # Gesamtlautstärke laut OwnTone
+        self.fail_set = False
+
+    async def player(self):
+        return {"state": "pause", "volume": self.player_volume} if self.player_volume is not None else {}
 
     async def master_volume(self, percent):
+        if self.fail_set:
+            raise SpotifyError("OwnTone: weg")
         self.volumes.append(percent)
 
 
@@ -586,4 +593,91 @@ def test_announcement_pauses_soloist():
             await rig.until(lambda: "paused" in rig.events)
             await app.pause_for_announcement()  # schon pausiert: kein zweiter Befehl
             assert len(rig.fake.commands("pause")) == 1
+    run(go())
+
+
+def test_status_volume_comes_from_owntone_not_soloist():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, state(volume=100)])  # Soloist meldet seine eigene 100 (-i 100)
+        rig.owntone.player_volume = 35
+        async with rig:
+            await rig.until(lambda: "playing" in rig.events)
+            assert (await rig.client.status())["volume"] == 35
+            await rig.fake.push({"type": "volume_changed", "volume": 100})  # Spotify-Echo, nicht eigener Aufruf
+            await rig.until(lambda: rig.owntone.volumes == [100])
+            assert (await rig.client.status())["volume"] == 100
+    run(go())
+
+
+def test_status_volume_is_none_while_owntone_unknown():
+    async def go():
+        async with Rig([AUTH_ACTIVE, state(volume=100)]) as rig:  # OwnTone ohne Lautstärke
+            await rig.until(lambda: "playing" in rig.events)
+            assert (await rig.client.status())["volume"] is None
+    run(go())
+
+
+def test_failed_owntone_set_keeps_previous_volume():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 35
+        async with rig:
+            await rig.until(lambda: "playing" in rig.events)
+            await rig.client.volume(50)
+            assert (await rig.client.status())["volume"] == 50
+            rig.owntone.fail_set = True
+            with pytest.raises(SpotifyError):
+                await rig.client.volume(80)
+            assert (await rig.client.status())["volume"] == 50
+            rig.clock.t += 5  # Spotify-App-Änderung, OwnTone schlägt fehl: Anzeige bleibt
+            await rig.fake.push({"type": "volume_changed", "volume": 70})
+            await rig.until(lambda: rig.events.count("volume") >= 1)
+            assert (await rig.client.status())["volume"] == 50
+    run(go())
+
+
+def test_resume_without_position_update_advances_position():
+    async def go():
+        async with Rig([AUTH_ACTIVE, state(position={"position_ms": 1000, "timestamp_ms": int(1000.0 * 1000), "speed": 1.0})]) as rig:
+            await rig.until(lambda: "playing" in rig.events)
+            await rig.fake.push({"type": "playback_changed", "status": "paused"})
+            await rig.until(lambda: "paused" in rig.events)
+            rig.clock.t += 10
+            assert (await rig.client.status())["track"]["position"] == 1000  # steht
+            await rig.fake.push({"type": "playback_changed", "status": "playing"})  # kein position_sync
+            await rig.until(lambda: "playing" in rig.events[1:] and rig.events[-1] == "playing")
+            rig.clock.t += 4
+            assert (await rig.client.status())["track"]["position"] == 5000
+            await rig.until(lambda: rig.fake.commands("get_state"))  # Zustand wird zusätzlich angefordert
+    run(go())
+
+
+def test_device_id_resolved_cached_and_reset():
+    async def go():
+        api = FakeApi([[{"id": "a", "name": "Küche"}, DEVICE]])
+        async with Rig([AUTH_ACTIVE, TRACK_STATE], api=api) as rig:
+            await rig.until(lambda: "playing" in rig.events)
+            assert (await rig.client.status())["device_id"] is None  # noch nicht aufgelöst
+            assert await rig.client.device_id() == "dev-1"
+            assert await rig.client.device_id() == "dev-1" and api.devices_calls == 1  # zwischengespeichert
+            assert (await rig.client.status())["device_id"] == "dev-1"
+            rig.name = "Küche"  # Namenswechsel: Cache gilt nicht mehr
+            assert (await rig.client.status())["device_id"] is None
+            assert await rig.client.device_id() == "a" and api.devices_calls == 2
+            rig.name = "Home Flex"
+            await rig.fake.ws.close()  # Neuverbindung leert den Cache
+            await rig.until(lambda: not rig.client.connected)
+            await rig.until(lambda: rig.client.connected)
+            assert await rig.client.device_id() == "dev-1" and api.devices_calls == 3
+    run(go())
+
+
+def test_device_id_none_without_library_login_or_device():
+    async def go():
+        async with Rig([AUTH_ACTIVE], api=None) as rig:
+            await rig.ready()
+            assert await rig.client.device_id() is None
+        async with Rig([AUTH_ACTIVE], api=FakeApi([[{"id": "a", "name": "Küche"}]])) as rig:
+            await rig.ready()
+            assert await rig.client.device_id() is None
     run(go())

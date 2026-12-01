@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.0-b1
+
+- Neuer Spotify-Empfänger: Spotify Soloist statt go-librespot. Der API-Schlüssel wird unter *Konfiguration* eingetragen; Soloist wird beim Start geladen, rechtzeitig vor Ablauf (etwa 90 Tage) erneuert und erst nach der Wiedergabe umgeschaltet.
+- Neue Basis: Debian 13 (trixie) mit s6-overlay, PipeWire und flex-eq.
+- Eine Uhr: Wiedergabeposition, Liedtext und Ton laufen nach derselben Zeitbasis.
+- Neue Optionen für Soloist, Liedtext-Analyse und Feinregler; nicht mehr benötigte Empfänger-Optionen entfallen.
+- Avahi-Meldungen werden gefiltert, das Protokoll hat ein einheitliches Format.
+- Hinweis: Die Liedtext-Analyse (exakte Wortzeiten, Takt, Dynamik) kommt erst in einer späteren Version wieder.
+
 ## 1.18.0 (vorbereitet, nicht veröffentlicht)
 
 - Liedtext-Analyse zurücksetzen: Bereich „Liedtext-Analyse" auf dem Reiter „System" der Einstellungsseite. Der laufende Titel oder eine ganze Playlist lässt sich zurücksetzen, mit Vorschau und zweiter Nachfrage („Ja, zurücksetzen", Bestätigung 60 s gültig). Schnittstellen: `GET /api/lyrics/reset/targets`, `POST /api/lyrics/reset`. Voraussetzung: flex-lyrics-aligner ab 1.6.0 (`POST /reset`). Gelöscht werden Wortzeiten, Takt und Dynamik; die Titel müssen danach neu gehört werden.

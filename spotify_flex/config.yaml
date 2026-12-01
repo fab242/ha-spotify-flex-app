@@ -20,6 +20,11 @@
   "discovery": [
     "spotify_flex_app"
   ],
+  "backup_exclude": [
+    "soloist/cache/*",
+    "soloist/releases/*",
+    "soloist/incoming/*"
+  ],
   "map": [
     {
       "type": "addon_config",

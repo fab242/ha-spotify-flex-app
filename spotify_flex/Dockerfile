@@ -3,7 +3,6 @@ ARG BUILD_ARCH
 # =============================================================================
 # Build stage: OwnTone (AirPlay 2 sender) + flex-eq auf Debian 13 (trixie)
 # Dieselbe Debian-Version wie das Laufzeit-Image, damit die Bibliotheksversionen passen.
-# Hinweis: Tags statt Digests; die Digest-Pins setzt die CI (image-pins.yml) danach.
 # =============================================================================
 # debian:trixie-slim (Multi-Arch-Index), per Digest gepinnt
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build

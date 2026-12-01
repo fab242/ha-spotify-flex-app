@@ -19,7 +19,7 @@ configuration:
     description: Analysiert Titel in der App, damit Zeilen und springender Punkt genau auf dem Gesang sitzen. Aus = Liedtext nur nach den Zeitmarken der Quelle.
   analysis_threads:
     name: Analyse-Threads
-    description: Wie viele Titel gleichzeitig analysiert werden (1 bis 4). Weniger Threads schonen den Prozessor, mehr beschleunigen die Analyse.
+    description: Wie viele Rechen-Threads eine einzelne Analyse nutzt (1 bis 4). Weniger Threads schonen den Prozessor, mehr beschleunigen die Analyse eines Titels.
   sync_offset_ms:
     name: Versatz Ton und Anzeige (ms)
     description: Feinregler, wenn Liedtext und Ton hörbar auseinanderliegen. Positiv = Anzeige später, negativ = früher (-2000 bis 2000). Wirkt sofort ohne Neustart.

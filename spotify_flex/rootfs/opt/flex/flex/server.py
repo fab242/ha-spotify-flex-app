@@ -24,6 +24,7 @@ from .groups import GroupStore
 from .speakercfg import SpeakerConfig
 from .eq import Equalizer, EqError
 from .announce import Announcer, MediaPrep
+from .clock import Clock
 from .lyricsync import AlignerClient, Lyrics, LyricSync, PlaylistIndex
 from .receiver import MetaPipe, OwnTone
 from .soloist import SOLOIST_BASE, SoloistManager
@@ -80,6 +81,8 @@ class App:
         self.sync_since = 0.0
         self.sync_wake: asyncio.Event | None = None
         self.latency = deque(maxlen=15)
+        # eine Uhr für die hörbare Position: Soloist-Position − Latenz + Nutzerversatz
+        self.clock = Clock(self.latency_ms, lambda: int(self.options.get("sync_offset_ms") or 0))
         try:
             saved = json.loads(LATENCY_FILE.read_text()).get("latency_ms")
             if isinstance(saved, (int, float)) and 0 <= saved <= 12000:
@@ -106,7 +109,7 @@ class App:
                                                          custom_dir="/data/lyrics_custom"),
                                    AlignerClient(self.session, url, str(self.options.get("lyrics_aligner_token") or "")) if url else None,
                                    lambda: (self.status, self.status_at), no_lyrics_file="/data/lyrics_none_v2.json",
-                                   latency=self.latency_ms,
+                                   latency=self.latency_ms, clock=self.clock,
                                    dynamics_notify=lambda data: self.broadcast({"type": "dynamics", "data": data}),
                                    playlists=PlaylistIndex(self.api.playlist_snapshots, self.api.playlist_track_ids,
                                                            "/data/lyrics_playlists.json",
@@ -182,6 +185,7 @@ class App:
             self.status_at = time.time()
         except SpotifyError:
             self.status = None
+        await self.tick_clock()
         if broadcast:
             await self.broadcast({"type": "status", "data": self.player_view()})
         return self.status or {}
@@ -216,7 +220,8 @@ class App:
             return
         if not st:
             return
-        self.status, self.status_at = st, time.time()
+        self.status, self.status_at, t_status = st, time.time(), time.monotonic()
+        await self.tick_clock()
         track = st.get("track") or {}
         uri, pos, dur = track.get("uri"), track.get("position"), track.get("duration")
         if st.get("stopped") or st.get("paused") or not uri or pos is None:
@@ -233,7 +238,7 @@ class App:
         prog = pl.get("item_progress_ms")
         if pl.get("state") != "play" or not isinstance(prog, (int, float)) or prog <= 0:
             return
-        lat = pos + (time.time() - self.status_at) * 1000 - prog
+        lat = pos + (time.monotonic() - t_status) * 1000 - prog
         if 0 <= lat <= 12000:
             self.latency.append(lat)
             if len(self.latency) % 5 == 0:
@@ -241,6 +246,13 @@ class App:
                     LATENCY_FILE.write_text(json.dumps({"latency_ms": round(self.latency_ms())}))
                 except OSError:
                     pass
+
+    async def tick_clock(self) -> None:
+        """Soloist-Position in die Uhr einarbeiten; ein neuer Anker geht sofort an alle Oberflächen."""
+        last = self.receiver.last_position() if self.receiver else None
+        anchor = self.clock.update(*last) if last else self.clock.update(None, None, None, 0.0)
+        if anchor is not None:
+            await self.broadcast({"type": "anchor", "data": anchor.as_dict()})
 
     async def speakers(self, include_hidden: bool = False) -> list[dict]:
         """OwnTone outputs with the user's names and settings (hidden ones left out)."""
@@ -310,26 +322,19 @@ class App:
         s = self.status or {}
         return bool(s) and not s.get("stopped", True) and not s.get("paused", True)
 
-    def heard_position(self, pos: int | None) -> int | None:
-        """Track position that is audible right now (may be negative right after a track
-        change: the previous track is still playing from the buffers)."""
-        if pos is None:
-            return None
-        lat = self.latency_ms()
-        return round(pos - lat) if lat is not None else pos
-
     def player_view(self) -> dict:
         s = self.status or {}
         track = s.get("track") or None
         if track:
+            heard, wall_ms = self.clock.now()
             track = {
                 "uri": track.get("uri"),
                 "name": track.get("name"),
                 "artists": ", ".join(track.get("artist_names") or []),
                 "album": track.get("album_name"),
                 "image": track.get("album_cover_url"),
-                "position_ms": self.heard_position(track.get("position")),
-                "position_at": round(self.status_at * 1000) if self.status_at else None,
+                "position_ms": heard,
+                "position_at": wall_ms,
                 "spotify_position_ms": track.get("position"),
                 "latency_ms": round(self.latency_ms()) if self.latency_ms() is not None else None,
                 "duration_ms": track.get("duration"),
@@ -474,6 +479,8 @@ def build_app() -> web.Application:
         await ws.prepare(request)
         flex.sockets.add(ws)
         await ws.send_json({"type": "status", "data": flex.player_view()})
+        if flex.clock.anchor is not None:
+            await ws.send_json({"type": "anchor", "data": flex.clock.anchor.as_dict()})
         try:
             async for msg in ws:
                 if msg.type == WSMsgType.ERROR:

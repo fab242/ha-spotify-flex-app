@@ -843,3 +843,18 @@ def test_dynamics_reach_home_assistant_at_most_twice_a_second(monkeypatch):
         task.cancel()
         assert 2 <= len(got) <= 3, len(got)
     asyncio.run(run())
+
+
+def test_clock_maps_tap_audio_with_source_timeline_and_heard_without_offset():
+    """R6: _now_position nutzt die Quellzeitachse, _heard_ms = Quelle − Latenz (ohne Nutzerversatz)."""
+    from flex.clock import Clock as UhrClock
+
+    uri = "spotify:track:AAAAAAAAAAAAAAAAAAAAAA"
+    uhr = UhrClock(lambda: 1000.0, lambda: 300)
+    uhr.update(uri, 20000, time.time_ns() // 1_000_000, 1.0)
+    st = Clock(uri=uri, pos=20000)
+    sync = L.LyricSync(None, FakeLyrics(LINES), FakeAligner(), st, latency=lambda: 1000.0, clock=uhr)
+    got_uri, pos = sync._now_position(time.monotonic_ns() - 500_000_000)
+    assert got_uri == uri and abs(pos - 19500) <= 30           # Quelle, weder Latenz noch Versatz
+    heard, _ = sync._heard_ms("AAAAAAAAAAAAAAAAAAAAAA")
+    assert abs(heard - 19000) <= 30                            # Quelle − Latenz, ohne Versatz

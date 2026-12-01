@@ -11,7 +11,7 @@ RATE = L.RATE
 
 
 class Clock:
-    """Empfänger-Status wie go-librespot: Position läuft mit der Wanduhr."""
+    """Empfänger-Status wie von Soloist: Position läuft mit der Wanduhr."""
 
     def __init__(self, uri="spotify:track:AAAAAAAAAAAAAAAAAAAAAA", pos=0.0, duration=200000):
         self.uri, self.pos0, self.t0 = uri, pos, time.time()

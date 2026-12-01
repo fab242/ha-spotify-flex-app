@@ -7,7 +7,6 @@ import re
 import secrets
 import logging
 import statistics
-import subprocess
 import time
 from collections import deque
 from pathlib import Path
@@ -18,7 +17,7 @@ import aiohttp
 
 from .api import SpotifyAuthError, SpotifyClient, SpotifyError, valid_id
 from .browse import browse
-from .const import INGRESS_PORT, LIBRESPOT_STATE, OPTIONS_FILE, REDIRECT_URI, VERSION
+from .const import INGRESS_PORT, OPTIONS_FILE, REDIRECT_URI, VERSION
 from .oauth import WebAuth
 from . import appopts, hassbridge, netheal
 from .groups import GroupStore
@@ -26,7 +25,9 @@ from .speakercfg import SpeakerConfig
 from .eq import Equalizer, EqError
 from .announce import Announcer, MediaPrep
 from .lyricsync import AlignerClient, Lyrics, LyricSync, PlaylistIndex
-from .receiver import Librespot, MetaPipe, OwnTone
+from .receiver import MetaPipe, OwnTone
+from .soloist import SOLOIST_BASE, SoloistManager
+from .soloist_client import SoloistClient
 
 logging.basicConfig(level=logging.INFO, format="[spotify-flex] %(levelname)s %(message)s")
 _LOGGER = logging.getLogger("flex")
@@ -57,7 +58,8 @@ class App:
     def __init__(self) -> None:
         self.options = load_options()
         self.session: aiohttp.ClientSession | None = None
-        self.receiver: Librespot | None = None
+        self.receiver: SoloistClient | None = None
+        self.soloist: SoloistManager | None = None
         self.owntone: OwnTone | None = None
         self.announcer: Announcer | None = None
         self.auth: WebAuth | None = None
@@ -66,7 +68,6 @@ class App:
         self.sockets: set[web.WebSocketResponse] = set()
         self.stop = asyncio.Event()
         self.tasks: list[asyncio.Task] = []
-        self.auth_pending: dict | None = None  # device-code login in progress
         self.groups = GroupStore()
         self.speaker_cfg = SpeakerConfig()
         self.eq = Equalizer()
@@ -89,12 +90,16 @@ class App:
     # ------------------------------------------------------------ lifecycle
     async def start(self, _app: web.Application) -> None:
         self.session = aiohttp.ClientSession()
-        self.receiver = Librespot(self.session)
         self.owntone = OwnTone(self.session)
         self.media = MediaPrep(self.session, f"http://127.0.0.1:{INGRESS_PORT}")
         self.announcer = Announcer(self.owntone, self.pause_for_announcement, self.activate_group, self.media)
         self.auth = WebAuth(self.session, self.options.get("client_id", ""))
         self.api = SpotifyClient(self.session, self.auth.token)
+        self.receiver = SoloistClient(self.session, self.owntone,
+                                      lambda: self.api if self.auth.connected else None,
+                                      lambda: str(self.options.get("device_name") or "Home Flex"))
+        self.soloist = SoloistManager(SOLOIST_BASE, playing=self.is_playing,
+                                      notify=lambda title, msg: hassbridge.notify(self.session, title, msg))
         url = str(self.options.get("lyrics_aligner_url") or "").strip()
         self.lyricsync = LyricSync(self.session, Lyrics(self.session, VERSION,
                                                          self.options.get("lyrics_extra_sources", True) is not False,
@@ -110,6 +115,7 @@ class App:
         self.lyricsync.start()
         self.tasks = [
             asyncio.create_task(self.receiver.events(self.on_event, self.stop)),
+            asyncio.create_task(self.soloist.loop(self.stop)),
             asyncio.create_task(self.poll_status()),
             asyncio.create_task(self.heal_loop()),
             asyncio.create_task(self.bridge()),
@@ -172,17 +178,10 @@ class App:
 
     async def refresh_status(self, broadcast: bool = False) -> dict:
         try:
-            self.auth_pending = await self.receiver.auth_code()
+            self.status = await self.receiver.status()
+            self.status_at = time.time()
         except SpotifyError:
-            self.auth_pending = None
-        if self.auth_pending:
-            self.status = None  # /status would block until the login is done
-        else:
-            try:
-                self.status = await self.receiver.status()
-                self.status_at = time.time()
-            except SpotifyError:
-                self.status = None
+            self.status = None
         if broadcast:
             await self.broadcast({"type": "status", "data": self.player_view()})
         return self.status or {}
@@ -209,7 +208,7 @@ class App:
 
     async def audio_sync(self) -> None:
         announcer = getattr(self, "announcer", None)
-        if self.auth_pending or (announcer and announcer.active):
+        if announcer and announcer.active:
             return
         try:
             st = await self.receiver.status()
@@ -306,6 +305,11 @@ class App:
             self.sockets.discard(ws)
 
     # -------------------------------------------------------------- views
+    def is_playing(self) -> bool:
+        """Läuft gerade Wiedergabe (nicht pausiert, nicht gestoppt)? Der Soloist-Verwalter schaltet nur ohne sie um."""
+        s = self.status or {}
+        return bool(s) and not s.get("stopped", True) and not s.get("paused", True)
+
     def heard_position(self, pos: int | None) -> int | None:
         """Track position that is audible right now (may be negative right after a track
         change: the previous track is still playing from the buffers)."""
@@ -355,15 +359,7 @@ class App:
 
     async def state(self) -> dict:
         await self.refresh_status()
-        auth_code = self.auth_pending
-        receiver_ok, logged_in = bool(auth_code), False
-        if not auth_code:
-            try:
-                root = await self.receiver.root()
-                receiver_ok = True
-                logged_in = bool(root.get("playback_ready")) if isinstance(root, dict) else False
-            except SpotifyError:
-                pass
+        receiver_ok, logged_in = self.receiver.connected, self.receiver.logged_in
         speakers, speaker_error = [], None
         try:
             speakers = await self.speakers()
@@ -372,14 +368,12 @@ class App:
         groups = self.groups.all()
         return {
             "version": VERSION,
-            "receiver": {"running": receiver_ok, "logged_in": logged_in or bool(self.status),
-                         "auth_code": auth_code},
+            "receiver": {"running": receiver_ok, "logged_in": logged_in},
             "receiver_diagnostics": {
-                # Local API/login status does not prove that Spotify's Dealer is responsive.
+                # Verbindung zu Soloist und Anmeldung beweisen nicht, dass Spotifys Dealer antwortet.
                 "local_api_reachable": receiver_ok,
                 "status_available": self.status is not None,
-                "login_state": "authenticated" if (logged_in or bool(self.status))
-                               else "pending" if auth_code else "unconfirmed",
+                "login_state": "authenticated" if logged_in else "unconfirmed",
                 "dealer_connection": "unverified",
                 "zeroconf_enabled": self.options.get("zeroconf", False) is True,
             },
@@ -517,18 +511,6 @@ def build_app() -> web.Application:
         flex.api.clear_cache()
         return ok()
 
-    @r.post("/api/receiver/logout")
-    async def receiver_logout(_request):
-        path = Path(LIBRESPOT_STATE)
-        try:
-            state = json.loads(path.read_text())
-            state["credentials"] = {}
-            path.write_text(json.dumps(state))
-        except (OSError, ValueError):
-            pass
-        subprocess.run(["s6-svc", "-r", "/run/service/svc-golibrespot"], check=False, timeout=10)
-        return ok()
-
     # ---- library (Web API)
     @r.get("/api/browse")
     async def api_browse(request):
@@ -607,7 +589,7 @@ def build_app() -> web.Application:
                                         params=data.get("params") or None, body=data.get("body"))
         return ok({"data": result})
 
-    # ---- playback (local receiver, no Web API quota needed)
+    # ---- Wiedergabe (Soloist; Playlist/Album/Startposition laufen über die Web API)
     @r.post("/api/play")
     async def api_play(request):
         data = await body(request)
@@ -617,8 +599,8 @@ def build_app() -> web.Application:
             position = max(0, int(data.get("position_ms") or 0)) or None
         except (TypeError, ValueError):
             position = None
-        if uri == "liked":
-            uri = f"spotify:user:{flex.user_id()}:collection"
+        if uri == "liked":  # Soloist meldet keinen Benutzernamen: die Kennung kommt aus dem Bibliotheks-Konto
+            uri = f"spotify:user:{flex.user_id() or (await flex.api.profile()).get('id', '')}:collection"
         if context and context != uri:
             await flex.receiver.play(context, skip_to_uri=uri, position=position)
         else:

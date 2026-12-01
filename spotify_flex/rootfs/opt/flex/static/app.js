@@ -142,7 +142,7 @@ function renderHeader() {
   $("#version").textContent = st ? `Einstellungen · Version ${st.version}` : "Einstellungen · App startet …";
   const chip = (ok, yes, no) => `<span class="chip ${ok ? "ok" : "bad"}">${ok ? yes : no}</span>`;
   $("#chips").innerHTML = st
-    ? chip(st.receiver.logged_in, "Empfänger angemeldet", "Empfänger: Anmeldung nötig")
+    ? chip(st.receiver.logged_in, "Empfänger gekoppelt", "Empfänger: Kopplung nötig")
       + chip(st.web.connected, "Bibliothek verbunden", "Bibliothek: Anmeldung nötig")
       + chip(st.integration === "current" || st.integration === "updated" || st.integration === "installed", "HA-Integration", "HA-Integration fehlt")
     : `<span class="chip">verbinde …</span>`;
@@ -160,16 +160,12 @@ function render() {
 
 function viewAccounts() {
   const st = S.state;
-  const code = st.receiver.auth_code;
+  const name = (st.player && st.player.device_name) || "Home Flex";
   const rec = st.receiver.logged_in
-    ? `<p class="desc">Angemeldet${st.player && st.player.username ? ` als <b>${esc(st.player.username)}</b>` : ""}. In der Spotify-App heißt der Empfänger „${esc((st.player && st.player.device_name) || "Home Flex")}“.</p>
-       <div class="btn-row"><button class="btn danger" data-act="receiver-logout">Abmelden</button></div>`
-    : code
-      ? `<p class="desc">Öffne den Link auf Handy oder PC und bestätige mit deinem Spotify-Konto. Falls nach einem Code gefragt wird:</p>
-         <div class="code">${esc(code.code)}</div>
-         <div class="btn-row"><a class="btn primary" href="${esc(code.url)}" target="_blank" rel="noopener">Bei Spotify bestätigen</a></div>
-         <p class="hint">Gültig bis ${esc(new Date(code.expires_at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }))} Uhr, danach erscheint automatisch ein neuer Code.</p>`
-      : st.receiver.running ? `<p class="desc">Warte auf den Anmeldecode von Spotify …</p>` : `<p class="desc err">Der Empfänger läuft nicht. Bitte das Protokoll der App prüfen.</p>`;
+    ? `<p class="desc">Gekoppelt. In der Spotify-App heißt der Empfänger „${esc(name)}“.</p>`
+    : st.receiver.running
+      ? `<p class="desc">In der Spotify-App ‚${esc(name)}‘ auswählen, um zu koppeln.</p>`
+      : `<p class="desc err">Der Empfänger läuft nicht. Bitte das Protokoll der App prüfen.</p>`;
   let web;
   if (st.web.connected) {
     web = `<p class="desc">Bibliothek, Playlists und Suche sind verbunden.</p><div class="btn-row"><button class="btn danger" data-act="web-logout">Trennen</button></div>`;
@@ -183,7 +179,7 @@ function viewAccounts() {
       <input class="field" id="web-paste" placeholder="http://127.0.0.1:8765/callback?code=…">
       <div class="btn-row"><button class="btn primary" data-act="web-finish">Übernehmen</button></div>`;
   }
-  return `<section class="card"><h2>Spotify-Empfänger <span class="state ${st.receiver.logged_in ? "ok-text" : "err"}">${st.receiver.logged_in ? "angemeldet" : "nicht angemeldet"}</span></h2>${rec}</section>
+  return `<section class="card"><h2>Spotify-Empfänger <span class="state ${st.receiver.logged_in ? "ok-text" : "err"}">${st.receiver.logged_in ? "gekoppelt" : "nicht gekoppelt"}</span></h2>${rec}</section>
     <section class="card"><h2>Spotify-Bibliothek <span class="state ${st.web.connected ? "ok-text" : "err"}">${st.web.connected ? "verbunden" : "nicht verbunden"}</span></h2>${web}</section>`;
 }
 
@@ -477,8 +473,6 @@ document.addEventListener("click", async (ev) => {
     });
     case "web-logout": if (!confirm("Bibliothek wirklich trennen?")) return undefined;
       return once("wlo", async () => { await api("api/web/logout", { method: "POST" }); await refresh(true); });
-    case "receiver-logout": if (!confirm("Empfänger wirklich von Spotify abmelden?")) return undefined;
-      return once("rlo", async () => { await api("api/receiver/logout", { method: "POST" }); setTimeout(() => refresh(true), 3000); });
     case "spk-open": S.openSpk = S.openSpk === sid ? null : sid; return render();
     case "hide": return once("hide" + sid, async () => { await saveSpeaker(sid, { hidden: !s.hidden }); render(); toast(s.hidden ? "Lautsprecher wird wieder angezeigt." : "Lautsprecher ausgeblendet."); });
     case "vol-toggle": {

@@ -21,14 +21,12 @@ ARTIST_ALBUMS_MAX = 10
 LIBRARY_URIS_MAX = 40
 PLAYLIST_ITEMS_MAX = 100
 
-LIBRESPOT_URL = "http://127.0.0.1:3678"
+SOLOIST_WS = "ws://127.0.0.1:8771"
+SOLOIST_SERVICE = "/run/service/svc-soloist"
 OWNTONE_URL = "http://127.0.0.1:3689"
 OPTIONS_FILE = "/data/options.json"
 TOKEN_FILE = "/data/web_token.json"
 STATE_FILE = "/data/state.json"
-LIBRESPOT_STATE = "/config/go-librespot/state.json"
-LIBRESPOT_CONFIG = "/config/go-librespot/config.yml"
-LIBRESPOT_SERVICE = "/run/service/svc-golibrespot"
 EQ_FILE = "/data/eq.json"
 EQ_CONTROL = "/run/flex/eq.conf"
 INGRESS_PORT = 8099

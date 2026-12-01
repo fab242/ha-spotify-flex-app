@@ -1,8 +1,8 @@
 """Receiver settings editable on the configuration page (device name, quality, normalisation).
 
 The values stay the app options of Home Assistant (single source of truth, also visible under
-Einstellungen -> Apps -> Spotify Flex -> Konfiguration). Saving writes them to the Supervisor,
-rewrites the go-librespot configuration and restarts only the Spotify receiver - not the app.
+Einstellungen -> Apps -> Spotify Flex -> Konfiguration). Saving writes them to the Supervisor and
+restarts only the Spotify receiver (Soloist, reads the device name at start) - not the app.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import aiohttp
 
-from .const import LIBRESPOT_CONFIG, LIBRESPOT_SERVICE, OPTIONS_FILE, SUPERVISOR_URL
+from .const import OPTIONS_FILE, SOLOIST_SERVICE, SUPERVISOR_URL
 
 _LOGGER = logging.getLogger("flex.appopts")
 
@@ -63,20 +63,6 @@ def validate(changes: dict) -> dict:
     return out
 
 
-def render_librespot(text: str, settings: dict) -> str:
-    """Replace the three keys in the generated go-librespot config.yml."""
-    repl = {
-        "device_name": f'"{settings["device_name"]}"',
-        "bitrate": str(settings["bitrate"]),
-        "normalisation_disabled": "false" if settings["normalisation"] else "true",
-    }
-    for key, value in repl.items():
-        text, n = re.subn(rf"(?m)^{key}:.*$", lambda _m, k=key, v=value: f"{k}: {v}", text)
-        if not n:
-            text = text.rstrip("\n") + f"\n{key}: {value}\n"
-    return text
-
-
 async def push_supervisor(session: aiohttp.ClientSession, options: dict) -> None:
     token = os.environ.get("SUPERVISOR_TOKEN")
     if not token:
@@ -95,7 +81,7 @@ async def push_supervisor(session: aiohttp.ClientSession, options: dict) -> None
 
 async def restart_receiver() -> bool:
     try:
-        proc = await asyncio.create_subprocess_exec("/command/s6-svc", "-r", LIBRESPOT_SERVICE,
+        proc = await asyncio.create_subprocess_exec("/command/s6-svc", "-r", SOLOIST_SERVICE,
                                                     stdout=asyncio.subprocess.DEVNULL,
                                                     stderr=asyncio.subprocess.PIPE)
         _out, err = await asyncio.wait_for(proc.communicate(), 10)
@@ -123,10 +109,4 @@ async def apply(session: aiohttp.ClientSession, options: dict, changes: dict) ->
         tmp.replace(OPTIONS_FILE)
     except OSError as err:
         _LOGGER.warning("could not update %s: %s", OPTIONS_FILE, err)
-    cfg = Path(LIBRESPOT_CONFIG)
-    try:
-        cfg.write_text(render_librespot(cfg.read_text(), receiver_settings(merged)))
-    except OSError as err:
-        _LOGGER.warning("could not update %s: %s", cfg, err)
-        return merged, False
     return merged, await restart_receiver()

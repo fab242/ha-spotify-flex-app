@@ -16,9 +16,11 @@ def _config():
 
 
 def test_no_librespot_left():
-    """Build- und Dienstdateien kennen go-librespot nicht mehr (Python/Statik folgen in späteren Aufgaben)."""
+    """Build-, Dienst-, Python- und Statikdateien kennen go-librespot nicht mehr (Übersetzungen und Doku folgen später)."""
     files = [APP / "Dockerfile", APP / "build.yaml", APP / "config.yaml"]
     files += [p for p in (APP / "rootfs/etc").rglob("*") if p.is_file()]
+    flex = APP / "rootfs/opt/flex"
+    files += [p for pattern in ("*.py", "*.js", "*.html") for p in flex.rglob(pattern)]
     treffer = [str(p.relative_to(ROOT)) for p in files if "librespot" in p.read_text(errors="replace").lower()]
     assert treffer == []
     assert not (S6 / "svc-golibrespot").exists()

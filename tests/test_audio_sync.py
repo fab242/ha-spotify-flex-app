@@ -46,7 +46,6 @@ class FakeMeta:
 def test_latency_measured_and_applied(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "LATENCY_FILE", tmp_path / "lat.json")
     app = server.App.__new__(server.App)
-    app.auth_pending = None
     app.status, app.status_at = None, 0.0
     app.sync_track, app.sync_since = None, 0.0
     app.latency = server.deque(maxlen=15)

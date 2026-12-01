@@ -30,7 +30,15 @@ from .receiver import MetaPipe, OwnTone
 from .soloist import SOLOIST_BASE, SoloistManager
 from .soloist_client import SoloistClient
 
-logging.basicConfig(level=logging.INFO, format="[spotify-flex] %(levelname)s %(message)s")
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+LOG_DATEFMT = "%H:%M:%S"
+
+
+def setup_logging(stream=None) -> None:
+    """Einheitliches Logformat: HH:MM:SS LEVEL logger: Text (der Supervisor ergänzt den Rest)."""
+    logging.basicConfig(level=logging.INFO, format=LOG_FORMAT, datefmt=LOG_DATEFMT, stream=stream)
+
+
 _LOGGER = logging.getLogger("flex")
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -937,6 +945,7 @@ def build_app() -> web.Application:
 
 
 def main() -> None:
+    setup_logging()
     web.run_app(build_app(), host="0.0.0.0", port=INGRESS_PORT, access_log=None, print=None)
 
 

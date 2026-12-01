@@ -227,7 +227,7 @@ class Probe:
                         if self.check == "steuerung" and self.summary["controls"] is None:
                             await self.controls(ws)
                         elif self.check == "webapi" and self.summary["webapi"] is None:
-                            await self.webapi(http)
+                            await self.webapi(http, ws)
                         await reader
                 except (aiohttp.ClientError, OSError):
                     await asyncio.sleep(2)
@@ -318,14 +318,22 @@ class Probe:
         log(url)
         return None
 
-    async def webapi(self, http) -> None:
+    async def webapi(self, http, ws) -> None:
         tok = await self.token(http)
         if not tok:
             return
         headers = {"Authorization": f"Bearer {tok}"}
-        async with http.get("https://api.spotify.com/v1/me/player/devices", headers=headers) as resp:
-            devices = (await resp.json(content_type=None) or {}).get("devices") or []
-        dev = next((d for d in devices if d.get("name") == "Home Flex Probe"), None)
+        # Nach einem Neustart ist Soloist nicht aktiv und fehlt dann in /me/player/devices: erst aktivieren, dann warten.
+        await ws.send_str(json.dumps({"type": "command", "command": "activate"}))
+        log("Web-API-Prüfung: Gerät aktiviert, warte bis zu 2 min, bis Spotify es listet …")
+        dev = None
+        for _ in range(24):
+            async with http.get("https://api.spotify.com/v1/me/player/devices", headers=headers) as resp:
+                devices = (await resp.json(content_type=None) or {}).get("devices") or []
+            dev = next((d for d in devices if d.get("name") == "Home Flex Probe"), None)
+            if dev:
+                break
+            await asyncio.sleep(5)
         if not dev:
             self.summary["webapi"] = {"ok": False, "reason": "Gerät 'Home Flex Probe' nicht in /me/player/devices"}
             log("Web-API-Prüfung: Gerät nicht gefunden – erst in der Spotify-App koppeln/auswählen.")

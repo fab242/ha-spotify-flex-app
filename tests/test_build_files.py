@@ -36,7 +36,7 @@ def test_single_version_source():
 
 def test_soloist_run_never_echoes_key():
     run = (S6 / "svc-soloist/run").read_text()
-    assert "bashio::config 'soloist_api_key'" in run
+    assert "'.soloist_api_key // empty'" in run and "bashio" not in run
     code = [line for line in run.splitlines() if not line.lstrip().startswith("#")]
     assert not re.search(r"set\s+-\w*x|xtrace", "\n".join(code))
     for line in code:

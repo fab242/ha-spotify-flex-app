@@ -1,8 +1,8 @@
 """svc-soloist/run und finish mit echtem bash gegen ein Temp-Verzeichnis (Zähler, Wartezeiten, nokey)."""
+import json
 import os
 import stat
 import subprocess
-import textwrap
 import time
 from pathlib import Path
 
@@ -43,14 +43,16 @@ def fails(env):
 
 
 def run(env, key="testkey", name="Home Flex", fails_value=None):
-    """`run` mit gestubbtem bashio::config ausführen; exec ersetzt die Subshell."""
+    """`run` mit Optionsdatei im Temp-Verzeichnis ausführen (key=None: Datei fehlt)."""
     if fails_value is not None:
         (env["state"] / "soloist.fails").write_text(f"{fails_value}\n")
-    wrapper = textwrap.dedent(f"""
-        bashio::config() {{ case "$1" in soloist_api_key) printf '%s' "{key}";; device_name) printf '%s' "{name}";; esac; }}
-        . "{S6}/run"
-    """)
-    return subprocess.run(["bash", "-c", wrapper], env=env["env"], capture_output=True, text=True, timeout=10)
+    options = env["state"].parent / "options.json"
+    options.unlink(missing_ok=True)
+    if key is not None:
+        options.write_text(json.dumps({"soloist_api_key": key, "device_name": name} if name is not None
+                                      else {"soloist_api_key": key}))
+    e = dict(env["env"], FLEX_OPTIONS_FILE=str(options))
+    return subprocess.run(["bash", str(S6 / "run")], env=e, capture_output=True, text=True, timeout=10)
 
 
 def sleeps(env):
@@ -132,3 +134,21 @@ def test_run_without_binary_waits_and_does_not_count(env):
 def test_key_never_printed(env):
     res = run(env, key="geheim-xyz", fails_value=1)
     assert "geheim-xyz" not in res.stdout + res.stderr + "".join(sleeps(env))
+
+
+def test_run_without_options_file_is_nokey(env):
+    res = run(env, key=None)
+    assert res.returncode == 0
+    assert (env["state"] / "soloist.exit").read_text().strip() == "nokey"
+    assert not env["started"].exists()
+
+
+def test_run_default_device_name_without_value(env):
+    res = run(env, name=None)
+    assert res.returncode == 0
+    assert env["started"].read_text().splitlines()[:2] == ["-n", "Home Flex"]
+
+
+def test_run_does_not_need_bashio():
+    text = (S6 / "run").read_text()
+    assert "bashio" not in text and text.startswith("#!/command/with-contenv bash\n")

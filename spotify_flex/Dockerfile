@@ -65,7 +65,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 COPY --from=build /runtime-pkgs.txt /tmp/runtime-pkgs.txt
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      python3 python3-venv ca-certificates avahi-daemon dbus ffmpeg \
+      python3 python3-venv ca-certificates avahi-daemon dbus ffmpeg jq \
       pipewire pipewire-bin wireplumber pipewire-pulse libspa-0.2-modules \
       $(cat /tmp/runtime-pkgs.txt) \
  && useradd --system --user-group --no-create-home --home-dir /var/empty --shell /usr/sbin/nologin owntone \

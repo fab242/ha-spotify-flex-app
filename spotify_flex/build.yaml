@@ -1,5 +1,5 @@
 {
   "build_from": {
-    "aarch64": "ghcr.io/home-assistant/aarch64-base-debian:trixie"
+    "aarch64": "ghcr.io/home-assistant/aarch64-base-debian:trixie@sha256:7f87ca8f0a655be1d7dfd64b0d24e3d9a79c9489c7191086c80456595d107c7c"
   }
 }

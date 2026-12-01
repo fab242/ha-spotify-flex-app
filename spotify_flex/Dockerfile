@@ -5,8 +5,8 @@ ARG BUILD_ARCH
 # Dieselbe Debian-Version wie das Laufzeit-Image, damit die Bibliotheksversionen passen.
 # Hinweis: Tags statt Digests; die Digest-Pins setzt die CI (image-pins.yml) danach.
 # =============================================================================
-# debian:trixie-slim (Multi-Arch-Index)
-FROM docker.io/library/debian:trixie-slim AS build
+# debian:trixie-slim (Multi-Arch-Index), per Digest gepinnt
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build
 
 ARG OWNTONE_VERSION=29.3
 ARG OWNTONE_SHA256=aa0cbfc5651aa65776a8bd2112c9e0a904b2185c837900d3f6494b9ec6e8c547
@@ -57,7 +57,7 @@ RUN { ldd /out/usr/sbin/owntone /out/usr/bin/flex-eq; \
 # =============================================================================
 # Laufzeit: Home-Assistant-Debian-Basis (nur aarch64), Tag wie in build.yaml
 # =============================================================================
-FROM ghcr.io/home-assistant/aarch64-base-debian:trixie AS base-aarch64
+FROM ghcr.io/home-assistant/aarch64-base-debian:trixie@sha256:7f87ca8f0a655be1d7dfd64b0d24e3d9a79c9489c7191086c80456595d107c7c AS base-aarch64
 FROM base-${BUILD_ARCH}
 
 ENV DEBIAN_FRONTEND=noninteractive

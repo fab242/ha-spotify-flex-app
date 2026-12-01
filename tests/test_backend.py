@@ -242,6 +242,7 @@ def test_device_id_endpoints_use_own_device(tmp_path, monkeypatch):
         monkeypatch.setattr(groups, "GROUPS_FILE", str(tmp_path / "groups.json"))
         monkeypatch.setattr(hassbridge, "API_TOKEN_FILE", str(tmp_path / "api_token"))
         monkeypatch.setattr(speakercfg, "SPEAKERS_FILE", str(tmp_path / "speakers.json"))
+        monkeypatch.setattr(hassbridge, "install_integration", lambda: "current")
         monkeypatch.setattr(server.SoloistManager, "loop", _idle_loop)
         monkeypatch.setattr(oauth.WebAuth, "connected", property(lambda _self: True))
         sent = {"transfer": [], "play": []}

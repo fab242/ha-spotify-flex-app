@@ -17,6 +17,7 @@ def test_bench_aborts_below_floor(monkeypatch):
     res = analysis_bench.bench(2, Path("/nonexistent"), None, [], target=_slow_child,
                                meminfo=lambda: 1400, ctx="fork")
     assert res["aborted"] == "mem_floor"
+    assert res["phase_reached"] == "laden"
     assert time.monotonic() - started < 10
 
 

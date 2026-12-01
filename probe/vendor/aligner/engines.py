@@ -61,6 +61,11 @@ class MmsAligner:
         ensure_onnx_model(str(path), MODEL_URL)
         opts = onnxruntime.SessionOptions()
         opts.intra_op_num_threads = int(os.environ.get("ALIGNER_THREADS", "3"))
+        if os.environ.get("ALIGNER_ORT_LOWMEM") == "1":   # Probe: Ladespitze senken
+            opts.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_DISABLE_ALL
+            opts.enable_cpu_mem_arena = False
+            opts.enable_mem_pattern = False
+            opts.add_session_config_entry("session.use_device_allocator_for_initializers", "1")
         self.model = onnxruntime.InferenceSession(str(path), sess_options=opts, providers=["CPUExecutionProvider"])
         self.tokenizer = Tokenizer()
 

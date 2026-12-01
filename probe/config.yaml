@@ -1,6 +1,6 @@
 {
   "name": "Spotify Flex Probe",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "slug": "spotify_flex_probe",
   "description": "Wegwerf-Probe für Phase 0 (Debian 13: Build, Soloist, Analysezeit). Nicht für den Alltag.",
   "url": "https://github.com/fab242/ha-spotify-flex-app/tree/spike/phase0-soloist/probe",

@@ -39,23 +39,32 @@ def line_errors_ms(truth: list, placed: list, pad: float = PAD_S) -> list:
     return out
 
 
-def _child(queue, threads: int, model_dir: str, wav16, truth: list) -> None:
+PHASES = ("laden", "emissionen", "zeilen", "fertig")
+
+
+def _child(queue, phase, threads: int, model_dir: str, wav16, truth: list) -> None:
     import resource
     os.environ["ALIGNER_THREADS"] = str(threads)
+    os.environ.setdefault("ALIGNER_ORT_LOWMEM", "1")
     from aligner.engines import MmsAligner
     t0 = time.monotonic()
     al = MmsAligner(model_dir=Path(model_dir))
     t_load = time.monotonic() - t0
+    rss_load = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
+    phase.value = 1
     emissions, stride = al.emit(wav16)
     t_emit = time.monotonic() - t0 - t_load
+    phase.value = 2
     placed = [al.align_slice(emissions, stride, max(0.0, t["start"] - PAD_S), t["end"] + PAD_S, t["text"], LANGUAGE)
               for t in truth]
+    phase.value = 3
     total = time.monotonic() - t0
     errs = [e for e in line_errors_ms(truth, placed) if e is not None]
     queue.put({"seconds": round(total, 1), "load_s": round(t_load, 1), "emit_s": round(t_emit, 1),
                "lines_placed": len(errs), "lines_total": len(truth),
                "line_err_ms_mean": round(sum(errs) / len(errs), 1) if errs else None,
                "line_err_ms_max": max(errs) if errs else None,
+               "rss_after_load_mb": rss_load,
                "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024})
 
 
@@ -63,8 +72,9 @@ def bench(threads: int, model_dir: Path, wav16, truth: list, target=_child, memi
           ctx: str = "spawn") -> dict:
     context = mp.get_context(ctx)
     queue = context.Queue()
+    phase = context.Value("i", 0)
     before = meminfo()
-    proc = context.Process(target=target, args=(queue, threads, str(model_dir), wav16, truth))
+    proc = context.Process(target=target, args=(queue, phase, threads, str(model_dir), wav16, truth))
     proc.start()
     low = {"min": before, "aborted": None}
 
@@ -93,7 +103,8 @@ def bench(threads: int, model_dir: Path, wav16, truth: list, target=_child, memi
     time.sleep(AFTER_EXIT_WAIT_S)
     result.update({"threads": threads, "model": str(model_dir), "mem_available_before_mb": before,
                    "min_mem_available_mb": low["min"], "mem_available_after_exit_mb": meminfo(),
-                   "aborted": low["aborted"] or (None if "seconds" in result else f"exit {proc.exitcode}")})
+                   "aborted": low["aborted"] or (None if "seconds" in result else f"exit {proc.exitcode}"),
+                   "phase_reached": PHASES[phase.value]})
     return result
 
 
@@ -133,6 +144,9 @@ def main() -> None:
         save(f"Lauf fp32 mit {n} Threads startet …")
         report["runs"].append(bench(n, MODEL_DIR, wav16, truth))
         save(f"fp32/{n}: {json.dumps(report['runs'][-1], ensure_ascii=False)}")
+        if report["runs"][-1].get("phase_reached") == "laden" and report["runs"][-1].get("aborted"):
+            save("Abbruch schon beim Laden – die Threadzahl ändert daran nichts, weitere Läufe entfallen.")
+            break
     ok = [r for r in report["runs"] if not r.get("aborted")]
     if ok:
         best = min(ok, key=lambda r: r["seconds"])["threads"]

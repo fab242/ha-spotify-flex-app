@@ -31,7 +31,7 @@ def test_no_librespot_left():
 def test_single_version_source():
     version = _config()["version"]
     manifest = json.loads((APP / "rootfs/opt/flex/integration/spotify_flex_app/manifest.json").read_text())
-    assert version == const.VERSION == manifest["version"] == "2.0.0-b1"
+    assert version == const.VERSION == manifest["version"]
 
 
 def test_soloist_run_never_echoes_key():
@@ -76,3 +76,8 @@ def test_service_chain_and_registration():
         assert (S6 / name / "run").is_file()
     assert (S6 / "svc-soloist/finish").is_file()
     assert "/run/flex/soloist.exit" in (S6 / "svc-soloist/finish").read_text()
+
+
+def test_avahi_filter_drops_legacy_unicast_flood():
+    run = (ROOT / "spotify_flex/rootfs/etc/s6-overlay/s6-rc.d/svc-avahi/run").read_text()
+    assert "not fitting in legacy unicast packet" in run

@@ -191,6 +191,8 @@ def test_backend_flow(tmp_path, monkeypatch):
                     assert r.status == 200
                 async with s.get(base + "api/ha/token") as r:
                     assert r.status == 403  # token only visible through ingress
+                async with s.get(base + "api/debug/soloist") as r:
+                    assert r.status == 403  # raw Soloist frames only through ingress
                 async with s.post(base + "api/speakers", json={"speakers": []}) as r:
                     assert r.status == 200
                 async with s.post(base + "api/web/authorize") as r:

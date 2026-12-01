@@ -1,10 +1,5 @@
 #!/command/with-contenv sh
 # CI-only replacement for the app's network-dependent init-flex initialization.
 set -eu
-mkdir -p /run/dbus /run/avahi-daemon /run/smoke /config/go-librespot
+mkdir -p /run/dbus /run/avahi-daemon /run/smoke /run/flex /run/pw /data/soloist/state /data/soloist/cache
 dbus-uuidgen --ensure=/etc/machine-id
-case "${SMOKE_ZEROCONF:-false}" in
-  true|false) ;;
-  *) echo "invalid SMOKE_ZEROCONF" >&2; exit 2 ;;
-esac
-printf 'zeroconf_enabled: %s\n' "${SMOKE_ZEROCONF:-false}" > /config/go-librespot/config.yml

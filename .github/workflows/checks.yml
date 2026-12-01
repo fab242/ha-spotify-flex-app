@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - name: Install Python and PCM test dependencies
         run: python -m pip install pytest aiohttp numpy
       - name: Run full Python suite including lyrics PCM and autoplay
@@ -57,7 +57,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - name: Build isolated Alpine 3.22 / s6 smoke image
+      - name: Build isolated Debian trixie / s6 smoke image
         run: docker build --file tests/container_smoke/Dockerfile --tag spotify-flex-startup-smoke:ci .
       - name: Exercise real D-Bus and Avahi with original s6 service launchers
         run: bash tests/container_smoke/smoke.sh

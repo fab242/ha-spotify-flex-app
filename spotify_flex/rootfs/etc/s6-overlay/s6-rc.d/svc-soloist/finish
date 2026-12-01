@@ -1,0 +1,21 @@
+#!/command/with-contenv bash
+# $1 = Exit-Code (256 = durch Signal beendet). Schreibt "<code> <unix-zeit>" nach /run/flex/soloist.exit
+# und führt den Zähler schneller Abstürze (/run/flex/soloist.fails) für die Wartezeit in run.
+STATE_DIR=/run/flex
+NOW="$(date +%s)"
+mkdir -p "$STATE_DIR"
+echo "${1:-0} ${NOW}" > "$STATE_DIR/soloist.exit"
+if [ -f "$STATE_DIR/soloist.start" ]; then
+  START="$(cat "$STATE_DIR/soloist.start" 2>/dev/null || echo "$NOW")"
+  case "$START" in ''|*[!0-9]*) START="$NOW" ;; esac
+  FAILS="$(cat "$STATE_DIR/soloist.fails" 2>/dev/null || echo 0)"
+  case "$FAILS" in ''|*[!0-9]*) FAILS=0 ;; esac
+  if [ $((NOW - START)) -ge 120 ]; then
+    FAILS=0   # lief stabil: Zähler zurücksetzen
+  else
+    FAILS=$((FAILS + 1))
+  fi
+  echo "$FAILS" > "$STATE_DIR/soloist.fails"
+  rm -f "$STATE_DIR/soloist.start"
+fi
+exit 0

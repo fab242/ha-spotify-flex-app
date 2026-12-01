@@ -1,23 +1,27 @@
 ARG BUILD_ARCH
 
 # =============================================================================
-# Build stage: OwnTone (AirPlay 2 sender) + go-librespot (Spotify Connect)
-# Same Alpine release as the runtime image so shared-library versions match.
+# Build stage: OwnTone (AirPlay 2 sender) + flex-eq auf Debian 13 (trixie)
+# Dieselbe Debian-Version wie das Laufzeit-Image, damit die Bibliotheksversionen passen.
+# Hinweis: Tags statt Digests; die Digest-Pins setzt die CI (image-pins.yml) danach.
 # =============================================================================
-# golang:1.25-alpine3.22 (multi-arch index), pinned by digest
-FROM docker.io/library/golang@sha256:65b4400aee0927412e9ed791a11893273a49d55df24841f7599660fb80dae464 AS build
+# debian:trixie-slim (Multi-Arch-Index)
+FROM docker.io/library/debian:trixie-slim AS build
 
 ARG OWNTONE_VERSION=29.3
 ARG OWNTONE_SHA256=aa0cbfc5651aa65776a8bd2112c9e0a904b2185c837900d3f6494b9ec6e8c547
-# go-librespot v0.9.1, pinned by commit
-ARG GLR_COMMIT=0bfba4ff247e6bea2c27df9954053ca454a06df5
+ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apk add --no-cache \
-      build-base pkgconf gperf bison flex git curl xz pax-utils \
-      confuse-dev curl-dev libsodium-dev libxml2-dev sqlite-dev zlib-dev \
-      libevent-dev json-c-dev libplist-dev ffmpeg-dev avahi-dev \
-      libunistring-dev util-linux-dev libgcrypt-dev protobuf-c-dev gettext-dev \
-      alsa-lib-dev libogg-dev libvorbis-dev flac-dev mpg123-dev
+# Paketnamen, die sich zwischen Debian-Versionen geändert haben, mit Ausweichnamen auflösen.
+RUN apt-get update \
+ && pick() { for p in "$@"; do apt-cache show "$p" >/dev/null 2>&1 && { echo "$p"; return; }; done; echo "$1"; } \
+ && apt-get install -y --no-install-recommends \
+      build-essential pkg-config gperf bison flex curl xz-utils ca-certificates gettext autopoint \
+      libconfuse-dev libcurl4-openssl-dev libsodium-dev libxml2-dev libsqlite3-dev zlib1g-dev \
+      libevent-dev libjson-c-dev "$(pick libplist-2.0-dev libplist-dev)" \
+      libavcodec-dev libavformat-dev libavfilter-dev libavutil-dev libswscale-dev libswresample-dev \
+      libavahi-client-dev libunistring-dev uuid-dev libgcrypt20-dev libprotobuf-c-dev \
+ && rm -rf /var/lib/apt/lists/*
 
 # --- OwnTone ------------------------------------------------------------------
 RUN curl -fsSL -o /tmp/owntone.tar.xz \
@@ -36,46 +40,52 @@ RUN curl -fsSL -o /tmp/owntone.tar.xz \
  && rm -rf /out/usr/share/doc /out/usr/share/man /out/usr/include /out/var /out/usr/lib/owntone/*.la /out/etc \
  && mkdir -p /out/usr/share/owntone/htdocs
 
-# --- go-librespot -------------------------------------------------------------
-RUN git init -q /src/go-librespot \
- && cd /src/go-librespot \
- && git fetch -q --depth 1 https://github.com/devgianlu/go-librespot "${GLR_COMMIT}" \
- && git -c advice.detachedHead=false checkout -q FETCH_HEAD \
- && test "$(git rev-parse HEAD)" = "${GLR_COMMIT}" \
- && CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o /out/usr/bin/go-librespot ./cmd/daemon
-
-# --- flex-eq: 6-band equalizer between go-librespot and OwnTone -----------------
+# --- flex-eq: 6-Band-Equalizer zwischen PipeWire-Senke und OwnTone ------------------
 COPY eq /src/eq
 RUN gcc -O2 -Wall -Werror -o /out/usr/bin/flex-eq /src/eq/flexeq.c -lm
 
-# --- runtime dependencies as apk "so:" providers -------------------------------
-RUN scanelf --needed --nobanner --format '%n#p' --recursive /out \
-      | tr ',' '\n' | sort -u \
-      | awk 'system("[ -e /out/usr/lib/owntone/" $1 " ]") == 0 { next } { print "so:" $1 }' \
-      > /runtime-deps.txt \
- && cat /runtime-deps.txt
+# --- Laufzeitpakete: die Debian-Pakete der gelinkten Bibliotheken ---------------------
+RUN { ldd /out/usr/sbin/owntone /out/usr/bin/flex-eq; \
+      find /out/usr/lib/owntone -name '*.so*' -exec ldd {} + 2>/dev/null; } \
+      | awk '$3 ~ /^\// { print $3 }' | sort -u \
+      | while read -r lib; do readlink -f "$lib"; done | sort -u \
+      | grep -v '^/out/' \
+      | xargs -r dpkg-query -S 2>/dev/null | cut -d: -f1 | sort -u \
+      > /runtime-pkgs.txt \
+ && cat /runtime-pkgs.txt
 
 # =============================================================================
-# Runtime: Home Assistant base 3.22 per architecture, pinned by digest (same pins as build.yaml)
+# Laufzeit: Home-Assistant-Debian-Basis (nur aarch64), Tag wie in build.yaml
 # =============================================================================
-FROM ghcr.io/home-assistant/aarch64-base@sha256:5f647e139079ca3d004d4e8e90495c1f77e97dcf533d0db4d62656ad66d8de1f AS base-aarch64
-FROM ghcr.io/home-assistant/amd64-base@sha256:1967b25b597a43fa46ce3eef5267b525e946d559d0b397c60af717dde15a2696 AS base-amd64
+FROM ghcr.io/home-assistant/aarch64-base-debian:trixie AS base-aarch64
 FROM base-${BUILD_ARCH}
 
-COPY --from=build /runtime-deps.txt /tmp/runtime-deps.txt
-RUN apk add --no-cache python3 py3-aiohttp avahi dbus ffmpeg $(cat /tmp/runtime-deps.txt) \
- && { addgroup -S owntone 2>/dev/null || true; } \
- && { adduser -S -D -H -h /var/empty -G owntone owntone 2>/dev/null || true; } \
- && rm -f /tmp/runtime-deps.txt /etc/avahi/services/*.service
+ENV DEBIAN_FRONTEND=noninteractive
+
+COPY --from=build /runtime-pkgs.txt /tmp/runtime-pkgs.txt
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      python3 python3-venv ca-certificates avahi-daemon dbus ffmpeg \
+      pipewire pipewire-bin wireplumber pipewire-pulse libspa-0.2-modules \
+      $(cat /tmp/runtime-pkgs.txt) \
+ && useradd --system --user-group --no-create-home --home-dir /var/empty --shell /usr/sbin/nologin owntone \
+ && rm -f /tmp/runtime-pkgs.txt /etc/avahi/services/*.service \
+ && rm -rf /var/lib/apt/lists/*
+
+# Python-Umgebung der App (Analysepakete folgen in einer späteren Aufgabe)
+RUN python3 -m venv /opt/venv \
+ && /opt/venv/bin/pip install --no-cache-dir aiohttp numpy
 
 COPY --from=build /out/ /
 COPY rootfs /
 
-RUN find /etc/s6-overlay/s6-rc.d -name run -exec chmod +x {} + \
+RUN find /etc/s6-overlay/s6-rc.d \( -name run -o -name finish \) -exec chmod +x {} + \
  && chmod +x /etc/s6-overlay/s6-rc.d/init-flex/up-script \
  && (/usr/sbin/owntone -v || true) \
- && test -x /usr/bin/go-librespot \
+ && ! ldd /usr/sbin/owntone | grep -q 'not found' \
  && test -x /usr/bin/flex-eq \
+ && pipewire --version \
+ && test -x /usr/bin/wireplumber \
  && ffmpeg -hide_banner -encoders > /tmp/ffenc 2>/dev/null \
  && grep -q libmp3lame /tmp/ffenc && rm -f /tmp/ffenc \
- && python3 -c "import aiohttp; print('aiohttp', aiohttp.__version__)"
+ && /opt/venv/bin/python -c "import aiohttp, numpy; print('aiohttp', aiohttp.__version__, 'numpy', numpy.__version__)"

@@ -23,23 +23,6 @@ server:
 """
 
 
-def test_generated_receiver_config_disables_autoplay(tmp_path):
-    """Render the real startup heredoc without executing privileged init steps."""
-    startup = (Path(__file__).resolve().parents[1] /
-               "spotify_flex/rootfs/etc/s6-overlay/s6-rc.d/init-flex/up-script").read_text()
-    marker = "cat > /config/go-librespot/config.yml <<EOF\n"
-    assert startup.count(marker) == 1
-    template = startup.split(marker, 1)[1].split("\nEOF\n", 1)[0]
-    config = tmp_path / "config.yml"
-    env = {**os.environ, "LOG_LEVEL": "info", "DEVICE_NAME": "Home Flex",
-           "BITRATE": "320", "NORM_DISABLED": "false", "ZEROCONF": "false"}
-    subprocess.run(["bash", "-eu", "-c", 'cat > "$1" <<EOF\n' + template + "\nEOF\n",
-                    "bash", str(config)], check=True, env=env)
-    autoplay_settings = [line for line in config.read_text().splitlines()
-                         if line.startswith("disable_autoplay:")]
-    assert autoplay_settings == ["disable_autoplay: true"]
-
-
 def test_validate():
     assert appopts.validate({"device_name": "  Wohn   zimmer ", "bitrate": "160", "normalisation": False}) == {
         "device_name": "Wohn zimmer", "bitrate": 160, "normalisation": False}

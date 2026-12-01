@@ -1,0 +1,12 @@
+#!/command/with-contenv bash
+# Sitzungsverwaltung für PipeWire; wartet höchstens 15 s auf den PipeWire-Socket.
+export XDG_RUNTIME_DIR=/run/pw
+for _ in $(seq 1 30); do
+  [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break
+  sleep 0.5
+done
+if [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ]; then
+  echo "[spotify-flex] PipeWire-Socket fehlt - WirePlumber startet nicht" >&2
+  exit 1
+fi
+exec wireplumber

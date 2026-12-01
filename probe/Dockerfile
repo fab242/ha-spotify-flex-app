@@ -44,7 +44,9 @@ COPY vendor/aligner /probe/aligner
 ENV ALIGNER_MODEL_DIR=/models
 RUN cd /probe && python -c "from aligner.engines import MmsAligner; MmsAligner(); print('Textmodell geladen')"
 
-COPY vendor/make_song.py soloist_fetch.py analysis_bench.py run.sh /probe/
+RUN useradd --system --no-create-home --home-dir /var/empty owntone
+COPY pipewire/10-flex-pipe.conf /etc/pipewire/pipewire.conf.d/10-flex-pipe.conf
+COPY vendor/make_song.py soloist_fetch.py soloist_probe.py analysis_bench.py run.sh avahi.conf owntone.conf.in /probe/
 RUN chmod +x /probe/run.sh
 WORKDIR /probe
 CMD ["/probe/run.sh"]

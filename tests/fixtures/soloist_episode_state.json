@@ -1,0 +1,21 @@
+{
+  "type": "playback_state",
+  "status": "paused",
+  "item": {
+    "uri": "spotify:episode:512ojhOuo1ktJprKbVcKyQ",
+    "entity_type": "episode",
+    "decorations": {
+      "identity": {"name": "Folge 42: Das Gespräch"},
+      "parent": {"entity": {"uri": "spotify:show:4rOoJ6Egrf8K2IrywzwOMk", "entity_type": "show",
+                            "decorations": {"identity": {"name": "Der Beispiel-Podcast"}}}},
+      "visual_identity": {"cover": [{"url": "https://i.scdn.co/image/folge", "size": 640}]},
+      "playback": {"duration_ms": 2700000, "content_ratings": []}
+    }
+  },
+  "context": {"uri": "spotify:show:4rOoJ6Egrf8K2IrywzwOMk", "entity_type": "show"},
+  "position": {"position_ms": 754000, "timestamp_ms": 1764590000000, "speed": 0.0},
+  "volume": 60,
+  "is_active": true,
+  "options": {"shuffle": false, "repeat": "context", "playback_speed": 1.0, "modes": []},
+  "available_actions": {}
+}

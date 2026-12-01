@@ -1,21 +1,17 @@
 #!/command/with-contenv bash
 # shellcheck shell=bash
-# Prepare OwnTone + go-librespot from the Home Assistant app options.
+# Prepare OwnTone, Soloist directories and audio pipes from the Home Assistant app options.
 set -e
 
 OPTIONS=/data/options.json
-opt() { python3 -c "import json,sys;d=json.load(open('$OPTIONS'));v=d.get('$1','$2');print(str(v).lower() if isinstance(v,bool) else v)"; }
+opt() { /opt/venv/bin/python -c "import json,sys;d=json.load(open('$OPTIONS'));v=d.get('$1','$2');print(str(v).lower() if isinstance(v,bool) else v)"; }
 
 DEVICE_NAME="$(opt device_name 'Home Flex')"
-BITRATE="$(opt bitrate 320)"
-NORMALISATION="$(opt normalisation true)"
-ZEROCONF="$(opt zeroconf false)"
-LOG_LEVEL="$(opt log_level info)"
 
-echo "[spotify-flex] device '${DEVICE_NAME}', bitrate ${BITRATE}, zeroconf ${ZEROCONF}"
+echo "[spotify-flex] device '${DEVICE_NAME}'"
 
-# --- audio pipe between go-librespot and OwnTone -----------------------------
-mkdir -p /music /config/owntone /config/go-librespot /data /run/dbus /run/avahi-daemon
+# --- audio pipes between Soloist (PipeWire), flex-eq and OwnTone ------------
+mkdir -p /music /config/owntone /data /run/dbus /run/avahi-daemon /run/pw /data/soloist/state /data/soloist/cache
 [ -s /etc/machine-id ] || dbus-uuidgen --ensure=/etc/machine-id
 rm -f /run/dbus/dbus.pid /run/dbus/pid /run/avahi-daemon/pid
 [ -p /music/spotify ] || { rm -f /music/spotify; mkfifo /music/spotify; }
@@ -23,12 +19,12 @@ chmod 666 /music/spotify
 # metadata pipe: carries the Spotify track position to OwnTone (audible-position sync)
 [ -p /music/spotify.metadata ] || { rm -f /music/spotify.metadata; mkfifo /music/spotify.metadata; }
 chmod 666 /music/spotify.metadata
-# go-librespot -> /run/flex/spotify.raw -> flex-eq (equalizer) -> /music/spotify -> OwnTone
+# Soloist -> PipeWire (flex_pipe) -> /run/flex/spotify.raw -> flex-eq (equalizer) -> /music/spotify -> OwnTone
 mkdir -p /run/flex
 [ -p /run/flex/spotify.raw ] || { rm -f /run/flex/spotify.raw; mkfifo /run/flex/spotify.raw; }
 chmod 666 /run/flex/spotify.raw
 [ -p /run/flex/tap.raw ] || { rm -f /run/flex/tap.raw; mkfifo /run/flex/tap.raw; }
-python3 - <<'PY' || echo "0 0 0 0 0 0 0" > /run/flex/eq.conf
+/opt/venv/bin/python - <<'PY' || echo "0 0 0 0 0 0 0" > /run/flex/eq.conf
 import json
 try:
     d = json.load(open("/data/eq.json"))
@@ -74,39 +70,12 @@ mpd {
 }
 EOF
 
-# --- go-librespot -------------------------------------------------------------
-NORM_DISABLED=false
-[ "${NORMALISATION}" = "true" ] || NORM_DISABLED=true
-cat > /config/go-librespot/config.yml <<EOF
-log_level: ${LOG_LEVEL}
-log_disable_timestamp: true
-device_name: "${DEVICE_NAME}"
-device_type: speaker
-bitrate: ${BITRATE}
-audio_backend: pipe
-audio_output_pipe: /run/flex/spotify.raw
-audio_output_pipe_format: s16le
-initial_volume: 60
-volume_steps: 100
-disable_autoplay: true
-normalisation_disabled: ${NORM_DISABLED}
-zeroconf_enabled: ${ZEROCONF}
-zeroconf_backend: avahi
-credentials:
-  type: device_auth
-server:
-  enabled: true
-  address: 127.0.0.1
-  port: 3678
-  image_size: large
-EOF
-
 chown -R owntone:owntone /config/owntone /music
 # --- route around Spotify servers this network cannot reach ------------------
-( cd /opt/flex && timeout 60 python3 -m flex.netheal ) || echo "[spotify-flex] netheal skipped"
+( cd /opt/flex && timeout 60 /opt/venv/bin/python -m flex.netheal ) || echo "[spotify-flex] netheal skipped"
 
 # --- AirPlay 2 needs the PTP ports 319/320 on the host -------------------------
-python3 - <<'PY' || true
+/opt/venv/bin/python - <<'PY' || true
 ports = {319: [], 320: []}
 for f in ("/proc/net/udp", "/proc/net/udp6"):
     try:

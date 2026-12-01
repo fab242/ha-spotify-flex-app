@@ -5,6 +5,7 @@ import re
 import time
 
 from flex import server
+from flex.clock import Clock
 from flex.receiver import MetaPipe
 
 
@@ -24,6 +25,9 @@ class FakeReceiver:
     async def status(self):
         return {"stopped": False, "paused": False,
                 "track": {"uri": "spotify:track:A", "position": self.pos, "duration": 300000}}
+
+    def last_position(self):
+        return ("spotify:track:A", self.pos, time.time_ns() // 1_000_000, 1.0)
 
 
 class FakeOwnTone:
@@ -46,11 +50,12 @@ class FakeMeta:
 def test_latency_measured_and_applied(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "LATENCY_FILE", tmp_path / "lat.json")
     app = server.App.__new__(server.App)
-    app.auth_pending = None
     app.status, app.status_at = None, 0.0
     app.sync_track, app.sync_since = None, 0.0
     app.latency = server.deque(maxlen=15)
     app.meta = FakeMeta()
+    app.sockets = set()
+    app.clock = Clock(app.latency_ms, lambda: 0)
     app.receiver = FakeReceiver(60000)
     app.owntone = FakeOwnTone(55000)
 
@@ -62,8 +67,11 @@ def test_latency_measured_and_applied(tmp_path, monkeypatch):
     for _ in range(5):
         asyncio.run(app.audio_sync())
     assert 4990 <= app.latency_ms() <= 5100
-    assert 54900 <= app.heard_position(60000) <= 55010
-    assert app.heard_position(1000) < 0  # right after a track change: old track still audible
+    asyncio.run(app.tick_clock())
+    app.clock.update("spotify:track:A", 60000, time.time_ns() // 1_000_000, 1.0)
+    assert 54900 <= app.clock.now_heard_ms() <= 55010
+    app.clock.update("spotify:track:B", 1000, time.time_ns() // 1_000_000, 1.0)
+    assert app.clock.now_heard_ms() < 0  # right after a track change: old track still audible
     assert (tmp_path / "lat.json").exists()
 
     # stale progress of the previous track (larger than the new position) is ignored
@@ -88,3 +96,19 @@ def test_artist_albums_use_max_10():
 
     asyncio.run(C().artist_albums("3DtegdVfSLGImx6c8qvgsK"))
     assert seen["path"].endswith("/albums") and seen["params"]["limit"] == 10
+
+
+def test_new_anchor_is_broadcast_over_ws():
+    app = server.App.__new__(server.App)
+    app.clock = Clock(lambda: 0.0, lambda: 0)
+    app.receiver = FakeReceiver(5000)
+    sent = []
+
+    async def broadcast(msg):
+        sent.append(msg)
+
+    app.broadcast = broadcast
+    asyncio.run(app.tick_clock())
+    asyncio.run(app.tick_clock())  # unverändert: kein zweiter Anker
+    assert [m["type"] for m in sent] == ["anchor"]
+    assert sent[0]["data"]["track_uri"] == "spotify:track:A" and sent[0]["data"]["playing"] is True

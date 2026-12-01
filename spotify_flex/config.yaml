@@ -1,12 +1,11 @@
 {
   "name": "Spotify Flex",
-  "version": "1.18.0",
+  "version": "2.0.0-b1",
   "slug": "spotify_flex",
   "description": "Eigenständiger Spotify-Player mit Connect-Empfänger und AirPlay-Ausgabe an HomePods",
   "url": "https://github.com/fab242/ha-spotify-flex-app",
   "arch": [
-    "aarch64",
-    "amd64"
+    "aarch64"
   ],
   "init": false,
   "startup": "services",
@@ -21,6 +20,11 @@
   "discovery": [
     "spotify_flex_app"
   ],
+  "backup_exclude": [
+    "soloist/cache/*",
+    "soloist/releases/*",
+    "soloist/incoming/*"
+  ],
   "map": [
     {
       "type": "addon_config",
@@ -34,26 +38,20 @@
   "options": {
     "device_name": "Home Flex",
     "client_id": "",
-    "bitrate": 320,
-    "normalisation": true,
-    "zeroconf": false,
-    "log_level": "info",
-    "ha_integration": true,
-    "lyrics_aligner_url": "",
     "lyrics_only_playlists": true,
-    "lyrics_extra_sources": true
+    "lyrics_extra_sources": true,
+    "lyrics_analysis": true,
+    "analysis_threads": 3,
+    "sync_offset_ms": 0
   },
   "schema": {
     "device_name": "str",
     "client_id": "str?",
-    "bitrate": "list(96|160|320)",
-    "normalisation": "bool",
-    "zeroconf": "bool",
-    "log_level": "list(trace|debug|info|warn|error)",
-    "ha_integration": "bool",
-    "lyrics_aligner_url": "str?",
-    "lyrics_aligner_token": "password?",
+    "soloist_api_key": "password?",
     "lyrics_only_playlists": "bool?",
-    "lyrics_extra_sources": "bool?"
+    "lyrics_extra_sources": "bool?",
+    "lyrics_analysis": "bool?",
+    "analysis_threads": "int(1,4)?",
+    "sync_offset_ms": "int(-2000,2000)?"
   }
 }

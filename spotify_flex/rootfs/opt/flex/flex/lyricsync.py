@@ -30,6 +30,7 @@ from typing import Any, Awaitable, Callable
 
 import aiohttp
 
+from .clock import Clock
 from .lyrics_providers import ExtraLyricsProviders
 
 _LOGGER = logging.getLogger("flex.lyrics")
@@ -620,7 +621,9 @@ class LyricSync:
                  status: Callable[[], tuple[dict | None, float]], tap_path: str = TAP_PATH,
                  no_lyrics_file: str | None = None, playlists: PlaylistIndex | None = None,
                  latency: Callable[[], float | None] | None = None,
-                 dynamics_notify: Callable[[dict], Awaitable[None]] | None = None) -> None:
+                 dynamics_notify: Callable[[dict], Awaitable[None]] | None = None,
+                 clock: Clock | None = None) -> None:
+        self.clock = clock                              # gesetzt: Quellposition aus der gemeinsamen Uhr
         self.latency = latency                          # gemessene Verzögerung Spotify-Position -> hörbar (ms)
         self.dynamics_notify = dynamics_notify
         self._dynamics_task: asyncio.Task | None = None
@@ -803,6 +806,12 @@ class LyricSync:
         age_ms = (time.monotonic_ns() - captured_ns) / 1_000_000 if captured_ns is not None else 0.0
         if age_ms < -100 or age_ms > MAX_TAP_AGE_MS:
             return uri, None
+        if self.clock is not None:
+            # Quellzeitachse (ohne Latenz und Nutzerversatz) zum Aufnahmezeitpunkt des Audios
+            src = self.clock.source_ms_at(captured_ns if captured_ns is not None else time.monotonic_ns())
+            if self.clock.source_uri != uri or src is None:
+                return uri, None
+            return uri, float(src)
         return uri, pos + (time.time() - at) * 1000 - age_ms
 
     def on_audio(self, index: int, pcm: bytes, queued_bytes: int = 0,
@@ -974,11 +983,17 @@ class LyricSync:
         duration, position = track.get("duration"), track.get("position")
         latency = self.latency() if self.latency else None
         age = time.time() - at
+        elapsed = age                      # seit der Statusmeldung vergangene Zeit
+        if self.clock is not None and self.clock.source_uri == track.get("uri"):
+            now_ns = time.monotonic_ns()
+            position, elapsed = self.clock.source_ms_at(now_ns), 0.0   # Quellzeitachse, ohne Latenz
+            if self.clock.updated_ns is not None:
+                age = (now_ns - self.clock.updated_ns) / 1e9           # Alter monoton, nicht per Wanduhr
         if (not isinstance(position, (int, float)) or not isinstance(duration, int) or
                 duration < 10000 or not isinstance(latency, (int, float)) or
                 not 0 <= latency <= 12000 or not 0 <= age <= 15):
             return None
-        heard = int(position + age * 1000 - latency)
+        heard = int(position + elapsed * 1000 - latency)
         return (heard, duration) if 0 <= heard < duration else None
 
     def _dynamics_at(self, track_id: str) -> dict:

@@ -8,64 +8,35 @@ import pytest
 
 from flex import appopts
 
-CFG = """log_level: info
-log_disable_timestamp: true
-device_name: "Home Flex"
-device_type: speaker
-bitrate: 320
-audio_backend: pipe
-disable_autoplay: true
-normalisation_disabled: false
-zeroconf_enabled: false
-server:
-  enabled: true
-  port: 3678
-"""
-
-
-def test_generated_receiver_config_disables_autoplay(tmp_path):
-    """Render the real startup heredoc without executing privileged init steps."""
-    startup = (Path(__file__).resolve().parents[1] /
-               "spotify_flex/rootfs/etc/s6-overlay/s6-rc.d/init-flex/up-script").read_text()
-    marker = "cat > /config/go-librespot/config.yml <<EOF\n"
-    assert startup.count(marker) == 1
-    template = startup.split(marker, 1)[1].split("\nEOF\n", 1)[0]
-    config = tmp_path / "config.yml"
-    env = {**os.environ, "LOG_LEVEL": "info", "DEVICE_NAME": "Home Flex",
-           "BITRATE": "320", "NORM_DISABLED": "false", "ZEROCONF": "false"}
-    subprocess.run(["bash", "-eu", "-c", 'cat > "$1" <<EOF\n' + template + "\nEOF\n",
-                    "bash", str(config)], check=True, env=env)
-    autoplay_settings = [line for line in config.read_text().splitlines()
-                         if line.startswith("disable_autoplay:")]
-    assert autoplay_settings == ["disable_autoplay: true"]
-
 
 def test_validate():
-    assert appopts.validate({"device_name": "  Wohn   zimmer ", "bitrate": "160", "normalisation": False}) == {
-        "device_name": "Wohn zimmer", "bitrate": 160, "normalisation": False}
+    assert appopts.validate({"device_name": "  Wohn   zimmer ", "sync_offset_ms": "150"}) == {
+        "device_name": "Wohn zimmer", "sync_offset_ms": 150}
     for bad in ({"device_name": " "}, {"device_name": 'a"b'}, {"device_name": "x" * 61},
-                {"bitrate": 128}, {"bitrate": "viel"}, {"normalisation": "ja"}):
+                {"sync_offset_ms": "viel"}, {"sync_offset_ms": True}):
         with pytest.raises(appopts.OptionsError):
             appopts.validate(bad)
-    assert appopts.validate({"zeroconf": True, "client_id": "x"}) == {}  # not editable here
+    assert appopts.validate({"client_id": "x", "soloist_api_key": "geheim"}) == {}  # hier nicht änderbar
+    assert appopts.validate({"bitrate": 160, "normalisation": False}) == {}  # entfallene Optionen werden ignoriert
 
 
-def test_render_librespot_keeps_other_keys():
-    out = appopts.render_librespot(CFG, {"device_name": "Küche", "bitrate": 96, "normalisation": False})
-    assert 'device_name: "Küche"' in out
-    assert "\nbitrate: 96\n" in out
-    assert "normalisation_disabled: true" in out
-    assert "device_type: speaker" in out and "  port: 3678" in out and "zeroconf_enabled: false" in out
-    assert out.count("disable_autoplay: true") == 1
-    assert out.count("bitrate:") == 1
+def test_old_options_ignored():
+    """Reste alter Konfigurationen (bitrate, lyrics_aligner_url) stören nicht."""
+    old = {"device_name": "Küche", "bitrate": "160", "normalisation": True, "lyrics_aligner_url": "http://x:1"}
+    assert appopts.receiver_settings(old) == {"device_name": "Küche"}
+    assert appopts.receiver_settings({}) == {"device_name": "Home Flex"}
 
 
-def test_apply(tmp_path, monkeypatch):
-    opts = tmp_path / "options.json"
-    cfg = tmp_path / "config.yml"
-    cfg.write_text(CFG)
-    monkeypatch.setattr(appopts, "OPTIONS_FILE", str(opts))
-    monkeypatch.setattr(appopts, "LIBRESPOT_CONFIG", str(cfg))
+def test_sync_offset_bounds():
+    for bad in (2500, -2001):
+        with pytest.raises(appopts.OptionsError):
+            appopts.validate({"sync_offset_ms": bad})
+    assert appopts.validate({"sync_offset_ms": 150}) == {"sync_offset_ms": 150}
+    assert appopts.validate({"sync_offset_ms": -2000}) == {"sync_offset_ms": -2000}
+
+
+def _patched(tmp_path, monkeypatch):
+    monkeypatch.setattr(appopts, "OPTIONS_FILE", str(tmp_path / "options.json"))
     pushed, restarts = [], []
 
     async def push(_session, options):
@@ -77,27 +48,70 @@ def test_apply(tmp_path, monkeypatch):
 
     monkeypatch.setattr(appopts, "push_supervisor", push)
     monkeypatch.setattr(appopts, "restart_receiver", restart)
-    current = {"device_name": "Home Flex", "bitrate": "320", "normalisation": True, "zeroconf": False,
-               "client_id": "", "log_level": "info", "ha_integration": True}
+    return pushed, restarts
 
-    # unchanged value: nothing is written, receiver keeps running
-    new, restarted = asyncio.run(appopts.apply(None, current, {"bitrate": 320}))
-    assert appopts.receiver_settings(current)["bitrate"] == 320
+
+def test_apply(tmp_path, monkeypatch):
+    pushed, restarts = _patched(tmp_path, monkeypatch)
+    current = {"device_name": "Home Flex", "client_id": "", "soloist_api_key": "k", "sync_offset_ms": 0,
+               "bitrate": "320", "zeroconf": False}  # alte Reste bleiben nicht im Satz
+
+    # unveränderter Wert: nichts wird geschrieben, Soloist läuft weiter
+    new, restarted = asyncio.run(appopts.apply(None, current, {"device_name": "Home Flex", "sync_offset_ms": 0}))
     assert new == current and not restarted and not pushed and not restarts
 
-    new, restarted = asyncio.run(appopts.apply(None, current, {"bitrate": 160, "device_name": "Küche"}))
+    new, restarted = asyncio.run(appopts.apply(None, current, {"device_name": "Küche"}))
     assert restarted and restarts == [1]
-    assert pushed == [{**current, "bitrate": "160", "device_name": "Küche"}]  # full option set
-    assert json.loads(opts.read_text())["device_name"] == "Küche"
-    assert "\nbitrate: 160\n" in cfg.read_text() and 'device_name: "Küche"' in cfg.read_text()
-    assert "disable_autoplay: true" in cfg.read_text()
-    assert new["zeroconf"] is False and new["ha_integration"] is True
+    expected = {"device_name": "Küche", "client_id": "", "soloist_api_key": "k", "sync_offset_ms": 0}
+    assert pushed == [expected]  # ganzer Satz, ohne entfallene Optionen
+    assert json.loads((tmp_path / "options.json").read_text()) == expected
+    assert new == expected
+
+
+def test_name_change_restarts_soloist(tmp_path, monkeypatch):
+    pushed, restarts = _patched(tmp_path, monkeypatch)
+    new, restarted = asyncio.run(appopts.apply(None, {"device_name": "Alt"}, {"device_name": "Neu"}))
+    assert restarted is True and restarts == [1] and new["device_name"] == "Neu"
+
+
+def test_offset_change_needs_no_restart(tmp_path, monkeypatch):
+    pushed, restarts = _patched(tmp_path, monkeypatch)
+    new, restarted = asyncio.run(appopts.apply(None, {"device_name": "Alt", "sync_offset_ms": 0},
+                                               {"sync_offset_ms": 150}))
+    assert restarted is False and not restarts and new["sync_offset_ms"] == 150 and len(pushed) == 1
+
+
+def test_state_has_soloist_block(monkeypatch):
+    """/api/state: Soloist-Block und receiver.paired, aber nie der API-Schlüssel."""
+    from types import SimpleNamespace
+    from flex import server
+
+    flex = server.App.__new__(server.App)
+    flex.options = {"device_name": "Home Flex", "soloist_api_key": "GEHEIMER-SCHLUESSEL"}
+    flex.status = None
+    flex.integration = "disabled"
+    flex.announcer = None
+    flex.receiver = SimpleNamespace(connected=True, logged_in=False)
+    flex.auth = SimpleNamespace(configured=True, connected=False)
+    flex.soloist = SimpleNamespace(status=lambda: {"version": "1.2.3", "expires_at": 1.0, "days_left": 42,
+                                                   "update_ready": False, "last_exit": None, "problem": None})
+    flex.groups = SimpleNamespace(all=lambda: [])
+
+    async def refresh():
+        return None
+
+    async def speakers():
+        return []
+
+    flex.refresh_status, flex.speakers = refresh, speakers
+    st = asyncio.run(flex.state())
+    assert st["soloist"]["version"] == "1.2.3" and st["soloist"]["days_left"] == 42
+    assert st["soloist"]["problem"] is None
+    assert st["receiver"] == {"running": True, "logged_in": False, "paired": False}
+    assert "soloist_api_key" not in json.dumps(st) and "GEHEIMER" not in json.dumps(st)
 
 
 def test_apply_refused_by_supervisor(tmp_path, monkeypatch):
-    cfg = tmp_path / "config.yml"
-    cfg.write_text(CFG)
-    monkeypatch.setattr(appopts, "LIBRESPOT_CONFIG", str(cfg))
     monkeypatch.setattr(appopts, "OPTIONS_FILE", str(tmp_path / "options.json"))
 
     async def push(_session, _options):
@@ -105,5 +119,23 @@ def test_apply_refused_by_supervisor(tmp_path, monkeypatch):
 
     monkeypatch.setattr(appopts, "push_supervisor", push)
     with pytest.raises(appopts.OptionsError):
-        asyncio.run(appopts.apply(None, {"bitrate": 320}, {"bitrate": 96}))
-    assert cfg.read_text() == CFG  # nothing changed locally
+        asyncio.run(appopts.apply(None, {"device_name": "A"}, {"device_name": "B"}))
+    assert not (tmp_path / "options.json").exists()  # nothing changed locally
+
+
+def test_restart_receiver_restarts_soloist_service(monkeypatch):
+    calls = []
+
+    class Proc:
+        returncode = 0
+
+        async def communicate(self):
+            return b"", b""
+
+    async def fake_exec(*args, **kwargs):
+        calls.append(args)
+        return Proc()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    assert asyncio.run(appopts.restart_receiver()) is True
+    assert calls == [("/command/s6-svc", "-r", "/run/service/svc-soloist")]

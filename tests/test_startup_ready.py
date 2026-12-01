@@ -98,9 +98,5 @@ def test_gate_times_out_and_rejects_invalid_arguments(tmp_path):
 def test_s6_services_use_bounded_readiness_checks():
     avahi = (SERVICES / "svc-avahi/run").read_text()
     owntone = (SERVICES / "svc-owntone/run").read_text()
-    librespot = (SERVICES / "svc-golibrespot/run").read_text()
     assert "/opt/flex/wait-service-ready dbus 30" in avahi
     assert "/opt/flex/wait-service-ready avahi 30" in owntone
-    assert "zeroconf_enabled" in librespot
-    assert "/opt/flex/wait-service-ready avahi 30" in librespot
-    assert "exec /usr/bin/go-librespot" in librespot

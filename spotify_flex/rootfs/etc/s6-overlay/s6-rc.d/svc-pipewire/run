@@ -1,0 +1,5 @@
+#!/command/with-contenv bash
+# PipeWire-Server; die Senke flex_pipe (etc/pipewire/pipewire.conf.d) schreibt nach /run/flex/spotify.raw.
+export XDG_RUNTIME_DIR=/run/pw
+mkdir -p "$XDG_RUNTIME_DIR"
+exec pipewire

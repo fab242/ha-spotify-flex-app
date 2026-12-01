@@ -2,7 +2,9 @@
 
 Eigenständiger Spotify-Player für Home Assistant – ohne Handy, ohne Music Assistant.
 
-* **Empfänger:** go-librespot meldet sich als Spotify-Connect-Gerät „Home Flex“ an und bleibt dauerhaft verfügbar.
+> **Neu ab 2.0.0-b1 (Spotify Soloist):** Lege im Spotify-Entwickler-Bereich selbst einen Soloist-API-Schlüssel an und trage ihn hier unter *Konfiguration* → *soloist_api_key* ein. Danach in der Spotify-App das Gerät „Home Flex“ auswählen (Koppeln). Die ausführliche Anleitung folgt mit der Neufassung dieser Dokumentation.
+
+* **Empfänger:** Spotify Soloist meldet sich als Spotify-Connect-Gerät „Home Flex“ an und bleibt dauerhaft verfügbar.
 * **Lautsprecher:** OwnTone schickt den Ton per AirPlay 2 an deine HomePods – einzeln oder mehrere synchron, je mit eigener Lautstärke.
 * **Bedienung:** eigene Seite in der Seitenleiste mit Wiedergabe, Lautsprechern, Bibliothek, Playlists (anlegen, bearbeiten, sortieren), Lieblingssongs, Alben, Künstlern, Podcasts, Suche, Warteschlange und direktem Zugriff auf jeden Endpunkt der Spotify-Web-API.
 
@@ -11,7 +13,7 @@ Eigenständiger Spotify-Player für Home Assistant – ohne Handy, ohne Music As
 1. **Client-ID eintragen:** Im [Spotify-Entwickler-Dashboard](https://developer.spotify.com/dashboard) deine App öffnen, die *Client ID* kopieren und hier unter *Konfiguration* eintragen. Ein Client-Secret ist nicht nötig.
 2. **Redirect-URI ergänzen:** In derselben App unter *Redirect URIs* `http://127.0.0.1:8765/callback` hinzufügen und speichern.
 3. App starten und **Spotify** in der Seitenleiste öffnen. Die Seite führt durch:
-   * **Empfänger anmelden:** Link öffnen (oder `spotify.com/pair`) und den angezeigten Code bestätigen. Einmalig.
+   * **Empfänger koppeln:** In der Spotify-App das Gerät „Home Flex“ auswählen (Soloist-API-Schlüssel muss eingetragen sein). Einmalig.
    * **Bibliothek verbinden:** Mit Spotify anmelden, die Adresse der danach nicht ladenden Seite (`http://127.0.0.1:8765/callback?code=…`) kopieren und einfügen. Einmalig.
    * **Lautsprecher einschalten.**
 
@@ -19,11 +21,11 @@ Eigenständiger Spotify-Player für Home Assistant – ohne Handy, ohne Music As
 
 Die Seite der App (Seitenleiste „Spotify Flex“) enthält nur Einstellungen und übernimmt das aktive Home-Assistant-Design:
 
-* **Konten:** Spotify-Empfänger und Bibliothek anmelden oder trennen.
+* **Konten:** Spotify-Bibliothek anmelden oder trennen.
 * **Lautsprecher:** Anzeigename, Lautstärke beim Einschalten, maximale Lautstärke, ausblenden; Geräte mit PIN (z. B. Apple TV) koppeln.
 * **Lautsprecher-Gruppen** (im Reiter Lautsprecher, unter den Lautsprechern): beliebig viele Gruppen anlegen, umbenennen, Mitglieder ändern, löschen. Eine Gruppe schaltet genau ihre Lautsprecher ein und alle anderen aus.
 * **Equalizer:** 6 Bänder (60 Hz, 150 Hz, 400 Hz, 1 kHz, 2,4 kHz, 15 kHz, je ±12 dB) und Voreinstellungen wie in der Spotify-App (Akustik, Bass-Booster, Klassik, Rock, Gesangs-Booster …). Punkte der Kurve ziehen (oder mit den Pfeiltasten verstellen) – die Änderung ist sofort auf allen Lautsprechern zu hören, ohne Unterbrechung. Anhebungen machen den Rest nicht leiser: Nur Spitzen, die übersteuern würden, fängt ein unhörbarer Begrenzer (Limiter) ab.
-* **System:** Gerätename, Klangqualität und Lautstärke-Normalisierung des Spotify-Empfängers (beim Speichern startet nur der Empfänger kurz neu), Status der Home-Assistant-Integration, gemessene Audio-Verzögerung, API-Token, Netzwerkbericht.
+* **System:** Gerätename des Spotify-Empfängers (beim Speichern startet nur der Empfänger kurz neu), Status der Home-Assistant-Integration, gemessene Audio-Verzögerung, API-Token, Netzwerkbericht.
 
 Abgespielt wird über die Player-Kachel bzw. die Home-Assistant-Entitäten.
 

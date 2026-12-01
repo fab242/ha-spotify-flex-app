@@ -1,0 +1,3 @@
+#!/command/with-contenv sh
+# Kein Ton im Startreihenfolge-Test: Platzhalter statt echtem Audio-Dienst.
+exec sleep 3600

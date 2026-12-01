@@ -1,0 +1,31 @@
+{
+  "type": "playback_state",
+  "status": "playing",
+  "item": {
+    "uri": "spotify:track:4uLU6hMCjMI75M1A2tKUQC",
+    "entity_type": "track",
+    "decorations": {
+      "identity": {"name": "Closer"},
+      "creators": [
+        {"entity": {"uri": "spotify:artist:0X380XXQSNBYuleKzav5UO", "entity_type": "artist",
+                    "decorations": {"identity": {"name": "Nine Inch Nails"}}}},
+        {"entity": {"uri": "spotify:artist:1111111111111111111111", "entity_type": "artist",
+                    "decorations": {"identity": {"name": "Gastinterpret"}}}}
+      ],
+      "parent": {"entity": {"uri": "spotify:album:5B4oWYLT7okFBYVWd4iJ2K", "entity_type": "album",
+                            "decorations": {"identity": {"name": "The Downward Spiral"}}}},
+      "visual_identity": {"cover": [
+        {"url": "https://i.scdn.co/image/klein", "size": 64},
+        {"url": "https://i.scdn.co/image/gross", "size": 640},
+        {"url": "https://i.scdn.co/image/mittel", "size": 300}
+      ]},
+      "playback": {"duration_ms": 373306, "content_ratings": []}
+    }
+  },
+  "context": {"uri": "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M", "entity_type": "playlist"},
+  "position": {"position_ms": 1000, "timestamp_ms": 1764590000000, "speed": 1.0},
+  "volume": 60,
+  "is_active": true,
+  "options": {"shuffle": false, "repeat": "off", "playback_speed": 1.0, "modes": []},
+  "available_actions": {}
+}

@@ -1,33 +1,25 @@
 configuration:
   device_name:
     name: Device name
-    description: Name of the receiver shown in Spotify.
+    description: Name of the receiver shown in the Spotify app. Changing it restarts the receiver briefly.
   client_id:
     name: Client ID
     description: Client ID of your Spotify developer app (library, playlists, search). No secret needed.
-  bitrate:
-    name: Bitrate
-    description: Streaming quality in kbit/s.
-  normalisation:
-    name: Normalisation
-    description: Even out loud and quiet tracks.
-  zeroconf:
-    name: Discoverable on network
-    description: Also advertise the receiver via Zeroconf to Spotify apps on the LAN.
-  log_level:
-    name: Log level
-  ha_integration:
-    name: Home Assistant player
-    description: Installs the "Spotify Flex Player" integration (player, speakers and groups as entities for tiles and automations).
-  lyrics_aligner_url:
-    name: Lyrics analysis (address)
-    description: Address of the flex-lyrics-aligner container on your network, e.g. http://192.168.0.20:8770. Lines and the bouncing ball then follow the vocals exactly. Empty = off.
-  lyrics_aligner_token:
-    name: Lyrics analysis (token)
-    description: Only needed if ALIGNER_TOKEN is set in the container.
+  soloist_api_key:
+    name: Soloist API key
+    description: Key for the Soloist Spotify receiver. Create it yourself in the Spotify developer portal and enter it here; it is never prefilled and only used by the receiver.
   lyrics_only_playlists:
-    name: Lyrics analysis only for playlist tracks
-    description: Only analyse tracks that are in your own playlists or your Liked Songs. Newly added tracks are included the next time they play. Off = every track played.
+    name: Lyrics analysis for playlist tracks only
+    description: Only analyse tracks in your own playlists or Liked Songs. Newly added tracks are included the next time they play. Off = every played track.
   lyrics_extra_sources:
     name: Additional lyrics sources
-    description: If lrclib.net has no lyrics, also search Netease Cloud Music (unofficial API; title, artist and duration are sent there). Off = lrclib.net only.
+    description: If lrclib.net has no lyrics, Netease Cloud Music is searched too (unofficial interface; title, artist and length are sent there). Off = lrclib.net only.
+  lyrics_analysis:
+    name: Lyrics analysis
+    description: Analyses tracks inside the app so lines and the bouncing dot sit exactly on the vocals. Off = lyrics follow the source timestamps only.
+  analysis_threads:
+    name: Analysis threads
+    description: How many compute threads a single analysis job uses (1 to 4). Fewer threads spare the CPU, more speed up the analysis of one track.
+  sync_offset_ms:
+    name: Audio/display offset (ms)
+    description: Fine adjustment if lyrics and sound are audibly apart. Positive = display later, negative = earlier (-2000 to 2000). Takes effect immediately without a restart.

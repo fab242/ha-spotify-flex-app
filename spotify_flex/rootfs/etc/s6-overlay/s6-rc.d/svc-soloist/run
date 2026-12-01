@@ -1,0 +1,43 @@
+#!/command/with-contenv bash
+# shellcheck shell=bash
+# Spotify Soloist (Spotify Connect). Der Python-Dienst lädt die Binärdatei nach /data/soloist/current.
+# Der API-Schlüssel steht nur in der exec-Zeile (Soloist kennt keinen anderen Weg) und wird nie ausgegeben:
+# keine Ablaufverfolgung, kein echo/printf/Protokollaufruf mit $KEY.
+# Pfade überschreibbar (nur für Tests); die Vorgaben sind die echten Pfade
+STATE_DIR="${FLEX_STATE_DIR:-/run/flex}"
+BIN="${SOLOIST_BIN:-/data/soloist/current}"
+OPTIONS="${FLEX_OPTIONS_FILE:-/data/options.json}"
+
+# Optionen direkt aus der Optionsdatei lesen (die Supervisor-API wird dafür nicht gebraucht)
+KEY="$(jq -r '.soloist_api_key // empty' "$OPTIONS" 2>/dev/null || true)"
+if [ -z "$KEY" ] || [ "$KEY" = "null" ]; then
+  mkdir -p "$STATE_DIR"
+  echo "nokey" > "$STATE_DIR/soloist.exit"
+  exec sleep infinity
+fi
+
+if [ ! -x "$BIN" ]; then
+  # Download macht der Python-Dienst; kein Fehlstart zählen (finish wertet nur Läufe mit Startzeit)
+  rm -f "$STATE_DIR/soloist.start"
+  sleep 10
+  exit 1
+fi
+
+# Wartezeit vor dem Start nach der Zahl schneller Abstürze in Folge: 0/5/30/60 s
+FAILS="$(cat "$STATE_DIR/soloist.fails" 2>/dev/null || echo 0)"
+case "$FAILS" in ''|*[!0-9]*) FAILS=0 ;; esac
+case "$FAILS" in
+  0) DELAY=0 ;;
+  1) DELAY=5 ;;
+  2) DELAY=30 ;;
+  *) DELAY=60 ;;
+esac
+[ "$DELAY" -eq 0 ] || sleep "$DELAY"
+
+NAME="$(jq -r '.device_name // empty' "$OPTIONS" 2>/dev/null || true)"
+[ -n "$NAME" ] && [ "$NAME" != "null" ] || NAME="Home Flex"
+
+export XDG_RUNTIME_DIR=/run/pw
+date +%s > "$STATE_DIR/soloist.start"
+exec "$BIN" -n "$NAME" -k "$KEY" -i 100 -D /data/soloist/state -C /data/soloist/cache \
+  -z 512 -w 127.0.0.1:8771 -d flex_pipe

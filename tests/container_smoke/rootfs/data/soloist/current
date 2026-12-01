@@ -1,0 +1,11 @@
+#!/bin/sh
+# Test-Platzhalter für Soloist: kein Spotify, keine Zugangsdaten, kein Ton.
+# SMOKE_SOLOIST_MODE=normal (Vorgabe): läuft 2 s und endet mit Code 0.
+# SMOKE_SOLOIST_MODE=crash: endet sofort mit Code 1 (Neustart-Wartezeit und Fehlzähler prüfen).
+mkdir -p /run/smoke
+touch /run/smoke/soloist_started
+echo started >> /run/smoke/soloist_starts
+case "${SMOKE_SOLOIST_MODE:-normal}" in
+  crash) exit 1 ;;
+  *) sleep 2; exit 0 ;;
+esac

@@ -42,7 +42,8 @@ RUN curl -fsSL -o /tmp/owntone.tar.xz \
 
 # --- flex-eq: 6-Band-Equalizer zwischen PipeWire-Senke und OwnTone ------------------
 COPY eq /src/eq
-RUN gcc -O2 -Wall -Werror -o /out/usr/bin/flex-eq /src/eq/flexeq.c -lm
+RUN mkdir -p /out/usr/bin \
+ && gcc -O2 -Wall -Werror -o /out/usr/bin/flex-eq /src/eq/flexeq.c -lm
 
 # --- Laufzeitpakete: die Debian-Pakete der gelinkten Bibliotheken ---------------------
 RUN { ldd /out/usr/sbin/owntone /out/usr/bin/flex-eq; \

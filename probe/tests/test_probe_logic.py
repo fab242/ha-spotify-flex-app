@@ -66,3 +66,13 @@ def test_expected_event_matching():
     assert sp.confirms("set_volume", {"type": "volume_changed", "volume": 30}, {"volume": 30})
     q = {"type": "queue_changed", "upcoming": [{"source": "queue", "item": {"uri": "spotify:track:x"}}]}
     assert sp.confirms("add_to_queue", q, {"uri": "spotify:track:x"})
+
+
+def test_read_exact_joins_short_reads():
+    import os
+    r, w = os.pipe()
+    os.write(w, b"FX")
+    os.write(w, b"T3abcd")
+    os.close(w)
+    assert sp.read_exact(r, 8) == b"FXT3abcd"
+    assert sp.read_exact(r, 1) is None

@@ -39,6 +39,17 @@ def parse_fxt3(msg: bytes) -> tuple[int, int, bytes]:
     return frames, ns, msg[TAP_HEAD:TAP_HEAD + frames * 4]
 
 
+def read_exact(fd: int, n: int) -> bytes | None:
+    """Genau n Bytes aus der FIFO lesen (os.read darf kürzer liefern); None bei Dateiende."""
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = os.read(fd, n - len(buf))
+        if not chunk:
+            return None
+        buf += chunk
+    return bytes(buf)
+
+
 def rms_dbfs(pcm: bytes) -> float:
     n = len(pcm) // 2
     if not n:
@@ -119,18 +130,24 @@ class Probe:
 
     # --- Abzweig lesen (eigener Thread, blockierend) ---
     def tap_reader(self) -> None:
+        announced = False
         while True:
             try:
                 fd = os.open(TAP, os.O_RDONLY | os.O_NONBLOCK)
                 os.set_blocking(fd, True)
-                with os.fdopen(fd, "rb", buffering=0) as fh:
+                try:
                     while True:
-                        head = fh.read(TAP_HEAD)
-                        if len(head) < TAP_HEAD:
+                        head = read_exact(fd, TAP_HEAD)
+                        if head is None:
                             break
                         frames = struct.unpack_from("<I", head, 4)[0]
-                        body = fh.read(frames * 4)
+                        body = read_exact(fd, frames * 4)
+                        if body is None:
+                            break
                         _, ns, pcm = parse_fxt3(head + body)
+                        if not announced:
+                            log("Abgriff liest Ton von flex-eq")
+                            announced = True
                         self.last_queued = struct.unpack_from("<I", head, 16)[0]
                         with self.lock:
                             was = self.watch.heard_ns
@@ -139,8 +156,10 @@ class Probe:
                                 delay = (self.watch.heard_ns - self.watch.start_ns) / 1e6
                                 self.summary["start_delay_ms"].append(round(delay))
                                 self.summary["owntone_queue_ms"].append(round((self.last_queued or 0) / BYTES_PER_MS))
-            except OSError:
-                pass
+                finally:
+                    os.close(fd)
+            except Exception as err:  # noqa: BLE001 - Abgriff darf nie still sterben
+                log(f"Abgriff-Fehler: {err}")
             time.sleep(0.5)
 
     def save(self) -> None:

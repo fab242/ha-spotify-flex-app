@@ -1,13 +1,12 @@
-name: Spotify Flex 1.17.6 combined regression
+name: Pflichtchecks
+
+# Läuft bei jedem Pull Request (ohne Pfadfilter), weil der Job "release-tools"
+# im Ruleset "main-protection" als Pflichtcheck eingetragen ist. Der Name stammt
+# aus der entfernten Release-Werkzeugkette; wird der Pflichtcheck im Ruleset
+# umbenannt, hier mitziehen.
 
 on:
   pull_request:
-    paths:
-      - "spotify_flex/**"
-      - "tests/**"
-      - "tests_ha/**"
-      - "README.md"
-      - ".github/workflows/combined-1-17-6-pr.yml"
   workflow_dispatch:
 
 permissions:
@@ -15,6 +14,7 @@ permissions:
 
 jobs:
   python_pcm_autoplay:
+    name: release-tools
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

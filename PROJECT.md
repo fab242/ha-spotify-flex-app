@@ -1,13 +1,15 @@
 # Spotify Flex App – Projektkontext
 
 ## Kurzbeschreibung
-Home-Assistant-App mit Spotify-Connect-Empfänger und AirPlay-Wiedergabe.
+Private Home-Assistant-App: Spotify-Wiedergabe auf HomePods (AirPlay 2 über OwnTone) mit wortgenauem Liedtext, springendem Punkt, Takt und Live-Dynamik, Durchsagen und eigener Karte.
 
-## Technische Quelle
-Die bestehende [README.md](README.md) und andere bestehende Projektdokumente sind für technische Details maßgeblich.
+## Stand
+Neubau seit 01.12.2026 (siehe `STATUS.md`). Entwurf und Plan unter `docs/superpowers/`.
 
-## Ziele und Umfang
-Projektbezogene Anforderungen nach bestätigter Klärung ergänzen. Diese Vorlage enthält keine unbestätigten technischen Annahmen.
+## Grenzen
+- Nur privat, keine Veröffentlichung.
+- Keine Secrets, Tokens, Liedtexte oder privaten Wiedergabedaten im Repo.
+- Keine automatische oder stumme Hintergrundwiedergabe.
 
 ## Zusammenarbeit
-Quellcode und Projektgedächtnis liegen in `fab242/ha-spotify-flex-app`; umfangreiche Änderungen werden per Pull Request vorgeschlagen.
+Alles liegt in `fab242/ha-spotify-flex-app`; Änderungen per Branch und Pull Request.

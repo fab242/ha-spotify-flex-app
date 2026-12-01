@@ -1,5 +1,7 @@
 # Spotify Flex – Home-Assistant-App
 
+> **Neubau läuft (seit 01.12.2026).** Spotify Flex wird zu **einer** privaten App: Wiedergabe über Spotify Soloist, eingebaute Liedtext-Analyse, die Karte wird mitgeliefert. Plan und Entwurf: [`docs/superpowers/`](docs/superpowers/). Der Code unter `spotify_flex/` ist noch der Stand 1.18.0 und dient als Grundlage. Die früheren Repos `spotify-flex`, `spotify-flex-flow-card` und `flex-lyrics-aligner` sind archiviert.
+
 Eigenständiger Spotify-Player für Home Assistant: eigener Spotify-Connect-Empfänger (go-librespot), AirPlay-2-Ausgabe an HomePods (OwnTone) und eine Bedienoberfläche in der Seitenleiste mit dem vollen Umfang der Spotify-Web-API.
 
 ## Installation

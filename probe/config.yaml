@@ -1,0 +1,27 @@
+{
+  "name": "Spotify Flex Probe",
+  "version": "0.0.1",
+  "slug": "spotify_flex_probe",
+  "description": "Wegwerf-Probe für Phase 0 (Debian 13: Build, Soloist, Analysezeit). Nicht für den Alltag.",
+  "url": "https://github.com/fab242/ha-spotify-flex-app/tree/spike/phase0-soloist/probe",
+  "arch": ["aarch64"],
+  "init": false,
+  "startup": "application",
+  "boot": "manual",
+  "host_network": true,
+  "options": {
+    "stage": "build",
+    "audio_backend": "pipewire",
+    "analysis_threads": "2,3,4",
+    "analysis_seconds": 240
+  },
+  "schema": {
+    "stage": "list(build|analysis|soloist)",
+    "audio_backend": "list(pipewire|pulse)",
+    "analysis_threads": "str",
+    "analysis_seconds": "int(30,600)",
+    "soloist_api_key": "password?",
+    "client_id": "str?",
+    "oauth_redirect": "str?"
+  }
+}

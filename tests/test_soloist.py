@@ -249,7 +249,7 @@ def test_status_keys(tmp_path, state):
 def test_loop_reads_exit_file_and_stops(tmp_path, state):
     _install(tmp_path / "soloist", "1.0.0", 1, time.time())
     soloist.EXIT_FILE.write_text("10 1764600000\n")
-    mgr = _manager(tmp_path, state)
+    mgr = _manager(tmp_path, state, opener=_opener(b"kein archiv"))
 
     async def run():
         stop = asyncio.Event()
@@ -261,3 +261,113 @@ def test_loop_reads_exit_file_and_stops(tmp_path, state):
     asyncio.run(run())
     assert mgr.status()["problem"] == "expired"
     assert len(state["notes"]) == 1
+
+
+# --- Korrekturrunde 1 ---------------------------------------------------------------------------
+
+def test_fetch_without_activate_leaves_current(tmp_path):
+    fetch(tmp_path, "u", opener=_opener(_script("1.0.0")))
+    res = fetch(tmp_path, "u", opener=_opener(_script("1.2.3")), activate=False)
+    assert res["version"] == "1.2.3"
+    assert os.readlink(tmp_path / "current") == "releases/1.0.0/soloist"
+    assert (tmp_path / "releases/1.2.3/soloist").exists()
+
+
+def test_deferred_update_never_switches_current(tmp_path, state):
+    now = time.time()
+    base = tmp_path / "soloist"
+    _install(base, "1.0.0", 80, now)
+    seen = []
+
+    def opener(url, timeout=0):
+        seen.append(os.readlink(base / "current"))
+        return io.BytesIO(_script("1.2.3"))
+
+    mgr = _manager(tmp_path, state, opener=opener, now=lambda: now)
+
+    def boom():
+        raise RuntimeError("Wiedergabestatus nicht lesbar")
+
+    mgr._playing = boom
+    asyncio.run(mgr.check())
+    assert seen == ["releases/1.0.0/soloist"]
+    assert os.readlink(base / "current") == "releases/1.0.0/soloist"
+    assert mgr.status()["update_ready"] is True
+    assert state["restarts"] == []
+
+
+def test_refetch_same_version_keeps_fetched_at(tmp_path):
+    fetch(tmp_path, "u", opener=_opener(_script("1.0.0")))
+    stamp = tmp_path / "releases/1.0.0/fetched_at"
+    stamp.write_text("2026-01-01T00:00:00+0000")
+    fetch(tmp_path, "u", opener=_opener(_script("1.0.0")))
+    assert stamp.read_text() == "2026-01-01T00:00:00+0000"
+
+
+def test_same_version_near_expiry_notifies_once(tmp_path, state):
+    now = time.time()
+    _install(tmp_path / "soloist", "1.0.0", 80, now)
+    mgr = _manager(tmp_path, state, opener=_opener(_script("1.0.0")), now=lambda: now)
+    asyncio.run(mgr.check())
+    asyncio.run(mgr.check())
+    assert mgr.status()["problem"] == "download"
+    assert mgr.status()["days_left"] == 10
+    assert len(state["notes"]) == 1
+
+
+def test_failed_update_near_expiry_notifies_once(tmp_path, state):
+    now = time.time()
+    _install(tmp_path / "soloist", "1.0.0", 80, now)
+    mgr = _manager(tmp_path, state, opener=_opener(b"kein archiv"), now=lambda: now)
+    asyncio.run(mgr.check())
+    asyncio.run(mgr.check())
+    assert mgr.status()["problem"] == "download"
+    assert len(state["notes"]) == 1
+    assert os.readlink(tmp_path / "soloist" / "current") == "releases/1.0.0/soloist"
+
+
+def test_failed_forced_update_far_from_expiry_is_silent(tmp_path, state):
+    now = time.time()
+    _install(tmp_path / "soloist", "1.0.0", 10, now)
+    mgr = _manager(tmp_path, state, opener=_opener(b"kein archiv"), now=lambda: now)
+    asyncio.run(mgr.check(force=True))
+    assert mgr.status()["problem"] is None
+    assert state["notes"] == []
+
+
+def test_exit_10_requests_forced_download(tmp_path, state):
+    _install(tmp_path / "soloist", "1.0.0", 1, time.time())   # Fallback-Ablauf liegt weit weg
+    soloist.EXIT_FILE.write_text("10 1764600000\n")
+    mgr = _manager(tmp_path, state)
+
+    async def run():
+        stop = asyncio.Event()
+        task = asyncio.create_task(mgr.loop(stop, poll=0.01))
+        await asyncio.sleep(0.2)
+        stop.set()
+        await asyncio.wait_for(task, 2)
+
+    asyncio.run(run())
+    assert os.readlink(tmp_path / "soloist" / "current") == "releases/1.2.3/soloist"
+    assert state["restarts"] == [1]
+    assert mgr.status()["problem"] is None
+    assert len(state["notes"]) == 1   # nur die Meldung "abgelaufen"
+
+
+def test_loop_survives_unreadable_exit_file(tmp_path, state):
+    _install(tmp_path / "soloist", "1.0.0", 1, time.time())
+    soloist.EXIT_FILE.write_bytes(b"\xff\xfe\x00")
+    mgr = _manager(tmp_path, state)
+
+    async def run():
+        stop = asyncio.Event()
+        task = asyncio.create_task(mgr.loop(stop, poll=0.01))
+        await asyncio.sleep(0.1)
+        assert not task.done()
+        soloist.EXIT_FILE.write_text("nokey\n")
+        await asyncio.sleep(0.1)
+        stop.set()
+        await asyncio.wait_for(task, 2)
+
+    asyncio.run(run())
+    assert mgr.status()["problem"] == "nokey"

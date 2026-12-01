@@ -32,6 +32,7 @@ SERVICE = "/run/service/svc-soloist"
 LIFETIME = 90 * 86400          # Soloist-Builds laufen etwa 90 Tage
 CHECK_WITHIN_DAYS = 14         # ab so vielen Resttagen wird nach einer neuen Version gesucht
 CHECK_INTERVAL = 6 * 3600
+FORCE_MIN_INTERVAL = 600       # nach Exit-Code 10 höchstens alle 10 Minuten neu laden
 CRASH_WINDOW = 600             # 3 Abstürze innerhalb von 10 Minuten gelten als "crashing"
 CRASH_LIMIT = 3
 EXIT_EXPIRED = 10              # Exit-Code von Soloist bei abgelaufenem Build
@@ -61,7 +62,16 @@ def _safe_extract(tar: tarfile.TarFile, dest: Path) -> None:
     tar.extractall(dest)
 
 
-def fetch(base: Path, url: str = SOLOIST_URL, opener=urllib.request.urlopen) -> dict:
+def _point_current(base: Path, version: str) -> None:
+    """`current` atomar auf eine geladene Version umschalten."""
+    tmp_link = base / "current.tmp"
+    if tmp_link.is_symlink() or tmp_link.exists():
+        tmp_link.unlink()
+    tmp_link.symlink_to(f"releases/{version}/soloist")
+    os.replace(tmp_link, base / "current")
+
+
+def fetch(base: Path, url: str = SOLOIST_URL, opener=urllib.request.urlopen, activate: bool = True) -> dict:
     base = Path(base)
     current = base / "current"
     had_current = current.is_symlink()
@@ -85,12 +95,11 @@ def fetch(base: Path, url: str = SOLOIST_URL, opener=urllib.request.urlopen) -> 
         if not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(found[0].parent, target)
-        (target / "fetched_at").write_text(time.strftime("%Y-%m-%dT%H:%M:%S%z"))
-        tmp_link = base / "current.tmp"
-        if tmp_link.is_symlink() or tmp_link.exists():
-            tmp_link.unlink()
-        tmp_link.symlink_to(f"releases/{version}/soloist")
-        os.replace(tmp_link, current)
+        stamp = target / "fetched_at"
+        if not stamp.exists():   # Ladezeit nur für neu angelegte Versionen; eine bekannte Version behält ihren Ablauf
+            stamp.write_text(time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+        if activate:
+            _point_current(base, version)
         result.update(version=version, path=str(target / "soloist"))
     except Exception as err:  # noqa: BLE001 - jeder Fehler lässt die alte Version stehen
         result.update(error=str(err), kept_previous=had_current)
@@ -115,15 +124,6 @@ def _restart_service() -> None:
     subprocess.run(["s6-svc", "-r", SERVICE], check=False, timeout=10)
 
 
-def _point_current(base: Path, version: str) -> None:
-    """`current` atomar auf eine geladene Version umschalten."""
-    tmp_link = base / "current.tmp"
-    if tmp_link.is_symlink() or tmp_link.exists():
-        tmp_link.unlink()
-    tmp_link.symlink_to(f"releases/{version}/soloist")
-    os.replace(tmp_link, base / "current")
-
-
 class SoloistManager:
     def __init__(self, base: Path, playing: Callable[[], bool],
                  notify: Callable[[str, str], Awaitable[None]], now: Callable[[], float] = time.time,
@@ -142,6 +142,8 @@ class SoloistManager:
         self._failures: list[float] = []      # Zeitpunkte jüngster Abstürze
         self._last_line: str | None = None
         self._restarts = 0
+        self._force_check = False
+        self._last_forced = float("-inf")
         self._tasks: set[asyncio.Task] = set()
 
     # --- Zustand ---------------------------------------------------------------------------
@@ -189,35 +191,61 @@ class SoloistManager:
 
     # --- Laden und Aktualisieren -----------------------------------------------------------
 
+    def _is_playing(self) -> bool:
+        try:
+            return bool(self._playing())
+        except Exception:  # noqa: BLE001 - im Zweifel wird nicht umgeschaltet
+            log.warning("Wiedergabestatus nicht lesbar, Update wird aufgeschoben", exc_info=True)
+            return True
+
     async def _download(self) -> dict:
-        """Neue Version laden. Läuft gerade Wiedergabe, bleibt `current` auf der alten Version."""
+        """Neue Version laden, ohne `current` anzufassen; Umschalten nur ohne Wiedergabe."""
         previous = self._current_version()
-        res = await asyncio.to_thread(fetch, self.base, self._url, self._opener)
+        res = await asyncio.to_thread(fetch, self.base, self._url, self._opener, False)
         new = res.get("version")
         if res.get("error") or not new:
             log.warning("Soloist-Download fehlgeschlagen: %s", res.get("error"))
             if previous is None:
                 self._problem = "download"
-            return res
-        if self._problem == "download":
-            self._problem = None
-        if previous and new != previous:
-            if self._playing():
-                _point_current(self.base, previous)   # fetch hat umgeschaltet; zurück bis zum Wiedergabeende
-                self._pending = new
-                log.info("Soloist %s geladen, wird nach der Wiedergabe eingeschaltet", new)
             else:
-                self._activate_done()
+                await self._update_failed("Download fehlgeschlagen")
+            return res
+        if previous is None:
+            _point_current(self.base, new)    # Erstversion: nichts läuft, kein Neustart nötig
+            if self._problem == "download":
+                self._problem = None
+        elif new == previous:
+            await self._update_failed("keine neuere Version verfügbar")
+        elif self._is_playing():
+            self._pending = new
+            log.info("Soloist %s geladen, wird nach der Wiedergabe eingeschaltet", new)
+        else:
+            _point_current(self.base, new)
+            await self._activate_done()
         return res
 
-    def _activate_done(self) -> None:
-        """Neue Version ist eingeschaltet: Dienst neu starten, Ablauf-Problem verwerfen."""
+    async def _update_failed(self, reason: str) -> None:
+        """Kein neuer Stand, obwohl der alte bald abläuft oder abgelaufen ist: einmal melden."""
+        days = self._days_left()
+        if days is not None and days > CHECK_WITHIN_DAYS:
+            return
+        problem = "expired" if days is not None and days <= 0 else "download"
+        if self._problem in (problem, "expired"):
+            return
+        self._problem = problem
+        await self._guarded(self._notify(
+            "Spotify Flex: Soloist-Update fehlgeschlagen",
+            f"Soloist läuft bald ab oder ist abgelaufen, und das Update ist nicht möglich ({reason}). "
+            "Es wird später erneut versucht."))
+
+    async def _activate_done(self) -> None:
+        """Neue Version ist eingeschaltet: Dienst neu starten, Probleme verwerfen."""
         self._pending = None
         if self._problem in ("expired", "crashing", "download"):
             self._problem = None
         self._failures.clear()
         self._restarts += 1
-        self._restart()
+        await asyncio.to_thread(self._restart)
 
     async def ensure(self) -> None:
         """Beim Start sicherstellen, dass eine lauffähige Version vorhanden ist."""
@@ -227,12 +255,12 @@ class SoloistManager:
 
     async def check(self, force: bool = False) -> dict:
         """Auf neue Version prüfen: ab 14 Resttagen oder bei `force`; Umschalten nur ohne Wiedergabe."""
-        if self._pending and not self._playing():
+        if self._pending and not self._is_playing():
             version = self._pending
             _point_current(self.base, version)
-            self._activate_done()
+            await self._activate_done()
             return {"checked": False, "error": None, "version": version, "restarted": True}
-        if self._pending:
+        if self._pending:   # Wiedergabe läuft noch
             return {"checked": False, "error": None, "version": None, "restarted": False}
         days = self._days_left()
         if not force and days is not None and days > CHECK_WITHIN_DAYS:
@@ -275,6 +303,7 @@ class SoloistManager:
                 self._problem = None
             return
         if code == EXIT_EXPIRED:
+            self._force_check = True   # neue Version holen; die Schleife wertet das aus
             if self._problem != "expired":
                 self._problem = "expired"
                 self._spawn(self._notify(
@@ -339,8 +368,19 @@ class SoloistManager:
             log.warning("Soloist-Start-Prüfung fehlgeschlagen", exc_info=True)
         next_check = time.monotonic() + CHECK_INTERVAL
         while not stop.is_set():
-            self._read_exit_file()
-            if time.monotonic() >= next_check:
+            try:
+                self._read_exit_file()
+            except Exception:  # noqa: BLE001 - die Schleife darf nie enden (auch nicht bei kaputter Datei)
+                log.warning("soloist.exit nicht auswertbar", exc_info=True)
+            if self._force_check and time.monotonic() - self._last_forced >= FORCE_MIN_INTERVAL:
+                self._force_check = False
+                self._last_forced = time.monotonic()
+                next_check = self._last_forced + CHECK_INTERVAL
+                try:
+                    await self.check(force=True)
+                except Exception:  # noqa: BLE001
+                    log.warning("Soloist-Prüfung nach Ablauf fehlgeschlagen", exc_info=True)
+            elif time.monotonic() >= next_check:
                 next_check = time.monotonic() + CHECK_INTERVAL
                 try:
                     await self.check()

@@ -3,8 +3,9 @@
 # Spotify Soloist (Spotify Connect). Der Python-Dienst lädt die Binärdatei nach /data/soloist/current.
 # Der API-Schlüssel steht nur in der exec-Zeile (Soloist kennt keinen anderen Weg) und wird nie ausgegeben:
 # keine Ablaufverfolgung, kein echo/printf/bashio::log mit $KEY.
-STATE_DIR=/run/flex
-BIN=/data/soloist/current
+# Pfade überschreibbar (nur für Tests); die Vorgaben sind die echten Pfade
+STATE_DIR="${FLEX_STATE_DIR:-/run/flex}"
+BIN="${SOLOIST_BIN:-/data/soloist/current}"
 
 KEY="$(bashio::config 'soloist_api_key')"
 if [ -z "$KEY" ] || [ "$KEY" = "null" ]; then

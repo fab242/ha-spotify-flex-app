@@ -25,7 +25,7 @@ trap 'status=$?; if (( status != 0 )); then diagnostics; fi; cleanup' EXIT
 docker network create --driver bridge --internal "$NETWORK" >/dev/null
 
 start_case() {
-  local scenario="$1" dbus_mode="$2" avahi_mode="$3"
+  local scenario="$1" dbus_mode="$2" avahi_mode="$3" soloist_mode="${4:-normal}"
   CURRENT="${NETWORK}-${scenario}"
   echo "=== Scenario: $scenario (dbus=$dbus_mode, avahi=$avahi_mode) ==="
   docker run -d --name "$CURRENT" \
@@ -33,6 +33,7 @@ start_case() {
     --pids-limit 128 --memory 256m \
     -e "SMOKE_DBUS_MODE=$dbus_mode" \
     -e "SMOKE_AVAHI_MODE=$avahi_mode" \
+    -e "SMOKE_SOLOIST_MODE=$soloist_mode" \
     "$IMAGE" >/dev/null
   CONTAINERS+=("$CURRENT")
 }
@@ -84,6 +85,24 @@ check_soloist_exit_and_restart() {
   echo "FAIL: svc-soloist was not restarted in $CURRENT" >&2
   return 1
 }
+# The fake soloist exits 1 at once: finish must count fast failures in /run/flex/soloist.fails
+# (run then waits 5 s, 30 s ...) and /run/flex/soloist.exit must carry code 1.
+check_soloist_crash_backoff() {
+  local n fails
+  for ((n=0; n<120; n++)); do
+    fails="$(docker exec "$CURRENT" cat /run/flex/soloist.fails 2>/dev/null || echo 0)"
+    if [[ "$fails" =~ ^[0-9]+$ ]] && (( fails >= 2 )); then break; fi
+    sleep 0.5
+  done
+  if ! [[ "$fails" =~ ^[0-9]+$ ]] || (( fails < 2 )); then
+    echo "FAIL: fast failures were not counted in /run/flex/soloist.fails in $CURRENT (got '$fails')" >&2
+    return 1
+  fi
+  if ! docker exec "$CURRENT" grep -Eq '^1 [0-9]+$' /run/flex/soloist.exit >/dev/null 2>&1; then
+    echo "FAIL: /run/flex/soloist.exit does not carry exit code 1 in $CURRENT" >&2
+    return 1
+  fi
+}
 stop_case() {
   docker rm -f "$CURRENT" >/dev/null
   CURRENT=""
@@ -96,6 +115,12 @@ wait_marker soloist_started
 check_avahi
 present owntone_avahi_running
 check_soloist_exit_and_restart
+stop_case
+
+# A soloist that keeps failing fast: counter counts up (no restart storm: run waits 5 s, 30 s, 60 s).
+start_case crashing normal normal crash
+wait_marker soloist_started
+check_soloist_crash_backoff
 stop_case
 
 # A slow real system bus must hold back Avahi and OwnTone's start command.
@@ -130,4 +155,4 @@ wait_error "ERROR: avahi not ready"
 absent owntone_started
 stop_case
 
-echo "PASS: isolated Debian trixie / s6 / real D-Bus and Avahi smoke scenarios incl. Soloist exit and restart"
+echo "PASS: isolated Debian trixie / s6 / real D-Bus and Avahi smoke scenarios incl. Soloist exit, restart and crash back-off"

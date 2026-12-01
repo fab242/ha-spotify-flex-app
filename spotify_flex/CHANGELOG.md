@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.0-b1.1
+
+- Diagnose: Die App zeigt unter `/api/debug/soloist` (nur über die App-Seite) die letzten 20 Nachrichten von Soloist, um Titel- und Positionsdaten mit echten Ereignissen abzugleichen.
+- Log: Die Avahi-Meldung „not fitting in legacy unicast packet“ wird ebenfalls ausgefiltert.
+
 ## 2.0.0-b1
 
 - Neuer Spotify-Empfänger: Spotify Soloist statt go-librespot. Der API-Schlüssel wird unter *Konfiguration* eingetragen; Soloist wird beim Start geladen, rechtzeitig vor Ablauf (etwa 90 Tage) erneuert und erst nach der Wiedergabe umgeschaltet.

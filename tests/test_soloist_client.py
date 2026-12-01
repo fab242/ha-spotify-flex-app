@@ -764,3 +764,24 @@ def test_playback_state_repeat_does_not_reemit_status_kind():
             await rig.until(lambda: rig.events.count("shuffle_context") >= 1)
             assert rig.events.count("playing") == n
     run(go())
+
+
+def test_recent_frames_keep_last_raw_messages():
+    async def go():
+        async with Rig([AUTH_ACTIVE, TRACK_STATE]) as rig:
+            await rig.until(lambda: "playing" in rig.events)
+            frames = rig.client.recent_frames()
+            assert [f["msg"]["type"] for f in frames] == ["auth_state", "playback_state"]
+            assert frames[1]["msg"]["item"]["uri"] == TRACK_STATE["item"]["uri"]
+            assert all(isinstance(f["at"], float) for f in frames)
+            for i in range(25):
+                await rig.fake.push({"type": "position_sync",
+                                     "position": {"position_ms": i, "timestamp_ms": 1, "speed": 1.0}})
+            await rig.until(lambda: rig.client.recent_frames()[-1]["msg"].get("position", {}).get("position_ms") == 24)
+            assert len(rig.client.recent_frames()) == 20
+            big = {"type": "queue_changed", "upcoming": [{"uid": str(i), "item": {"uri": "x" * 200}} for i in range(200)]}
+            await rig.fake.push(big)
+            await rig.until(lambda: rig.client.recent_frames()[-1]["msg"]["type"] == "queue_changed")
+            last = rig.client.recent_frames()[-1]["msg"]
+            assert last["truncated"] is True and "upcoming" in last["keys"]
+    run(go())

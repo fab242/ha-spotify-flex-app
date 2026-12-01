@@ -499,6 +499,12 @@ def build_app() -> web.Application:
     async def get_state(_request):
         return ok(await flex.state())
 
+    @r.get("/api/debug/soloist")
+    async def debug_soloist(request):
+        if request.remote != INGRESS_PEER:  # Diagnose nur über die App-Seite
+            raise web.HTTPForbidden(text="Nur in der App sichtbar.")
+        return ok({"frames": flex.receiver.recent_frames()})
+
     @r.get("/api/ha/token")
     async def ha_token(request):
         if request.remote != INGRESS_PEER:  # only shown inside the app UI

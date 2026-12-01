@@ -7,8 +7,10 @@ Server, Lyrics und HA-Integration unverändert weiterlaufen.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
+from collections import deque
 from typing import Any, Awaitable, Callable
 
 import aiohttp
@@ -186,6 +188,10 @@ def event_kinds(event: Any, previous: dict | None = None) -> list[str]:
     return []
 
 
+FRAME_LOG = 20          # so viele Soloist-Nachrichten hält die Diagnoseansicht vor
+FRAME_MAX_BYTES = 16000  # größere Nachrichten werden nur mit ihren Schlüsseln gezeigt
+
+
 class SoloistClient:
     """Soloist über WebSocket steuern und beobachten (Ersatz für den früheren Empfänger-Client)."""
 
@@ -213,6 +219,7 @@ class SoloistClient:
         self._auth: dict | None = None
         self._volume: int | None = None
         self._own_volume_at = float("-inf")
+        self._frames: deque[dict] = deque(maxlen=FRAME_LOG)
         self._volume_read_at = float("-inf")   # wann _volume zuletzt aus OwnTone gelesen oder gesetzt wurde
         self._volume_quiet_until = float("-inf")
         self._activated = False
@@ -459,6 +466,20 @@ class SoloistClient:
         except SpotifyError as err:
             _LOGGER.warning("Soloist-Gerät konnte nicht aktiviert werden: %s", err)
 
+    def _remember(self, msg: dict) -> None:
+        """Rohe Soloist-Nachricht für die Diagnose merken (enthält weder Schlüssel noch Token)."""
+        try:
+            size = len(json.dumps(msg))
+        except (TypeError, ValueError):
+            size = FRAME_MAX_BYTES + 1
+        if size > FRAME_MAX_BYTES:
+            msg = {"type": msg.get("type"), "truncated": True, "bytes": size, "keys": sorted(msg)}
+        self._frames.append({"at": self._now(), "msg": msg})
+
+    def recent_frames(self) -> list[dict]:
+        """Die letzten Soloist-Nachrichten, älteste zuerst."""
+        return list(self._frames)
+
     async def _dispatch(self, msg: dict, on_event: Callable[[dict], Awaitable[None]]) -> None:
         kind = msg.get("type")
         if kind == "command_result":
@@ -522,6 +543,7 @@ class SoloistClient:
                                 continue
                             if not isinstance(msg, dict):
                                 continue
+                            self._remember(msg)
                             try:
                                 await self._dispatch(msg, on_event)
                             except Exception:  # noqa: BLE001 - ein fehlerhaftes Ereignis beendet die Verbindung nicht

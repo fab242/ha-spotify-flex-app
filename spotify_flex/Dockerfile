@@ -66,15 +66,25 @@ COPY --from=build /runtime-pkgs.txt /tmp/runtime-pkgs.txt
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       python3 python3-venv ca-certificates avahi-daemon dbus ffmpeg jq \
+      libsndfile1 libsamplerate0 espeak-ng \
       pipewire pipewire-bin wireplumber pipewire-pulse libspa-0.2-modules \
       $(cat /tmp/runtime-pkgs.txt) \
  && useradd --system --user-group --no-create-home --home-dir /var/empty --shell /usr/sbin/nologin owntone \
  && rm -f /tmp/runtime-pkgs.txt /etc/avahi/services/*.service \
  && rm -rf /var/lib/apt/lists/*
 
-# Python-Umgebung der App (Analysepakete folgen in einer späteren Aufgabe)
+# Python-Umgebung der App mit den Analysepaketen (aiohttp, numpy, onnxruntime, ctc-forced-aligner, …).
+# Pakete und Modell stehen früh, damit der Build-Zwischenspeicher bei Codeänderungen greift.
+COPY requirements-analysis.txt /tmp/requirements-analysis.txt
 RUN python3 -m venv /opt/venv \
- && /opt/venv/bin/pip install --no-cache-dir aiohttp numpy
+ && /opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements-analysis.txt \
+ && rm -f /tmp/requirements-analysis.txt
+
+# Ausrichtungsmodell (MMS, ONNX) beim Bauen laden: flex/analysis/engines.py liest es aus
+# $ALIGNER_MODEL_DIR/align/mms-fa.onnx, das Laufzeit-Image braucht dafür kein Netz.
+ENV ALIGNER_MODEL_DIR=/models
+RUN /opt/venv/bin/python -c "from ctc_forced_aligner import MODEL_URL, ensure_onnx_model; ensure_onnx_model('/models/align/mms-fa.onnx', MODEL_URL)" \
+ && test -s /models/align/mms-fa.onnx
 
 COPY --from=build /out/ /
 COPY rootfs /
@@ -88,4 +98,4 @@ RUN find /etc/s6-overlay/s6-rc.d \( -name run -o -name finish \) -exec chmod +x 
  && test -x /usr/bin/wireplumber \
  && ffmpeg -hide_banner -encoders > /tmp/ffenc 2>/dev/null \
  && grep -q libmp3lame /tmp/ffenc && rm -f /tmp/ffenc \
- && /opt/venv/bin/python -c "import aiohttp, numpy; print('aiohttp', aiohttp.__version__, 'numpy', numpy.__version__)"
+ && /opt/venv/bin/python -c "import aiohttp, numpy, scipy, soundfile, onnxruntime, ctc_forced_aligner; print('aiohttp', aiohttp.__version__, 'numpy', numpy.__version__, 'onnxruntime', onnxruntime.__version__)"

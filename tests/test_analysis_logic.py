@@ -789,3 +789,19 @@ def test_build_files_install_analysis_packages_and_model():
     assert str(engines.MODEL_DIR / "align" / "mms-fa.onnx") == "/models/align/mms-fa.onnx"
     ci = (root / ".github/workflows/checks.yml").read_text()
     assert "name: release-tools" in ci and "spotify_flex/requirements-analysis.txt" in ci
+
+
+def test_source_deviation_matched_missing_and_untimed():
+    from flex.lyricsync import source_deviation
+    ana = {"lines": [{"text": "eins", "words": [{"s": 1100}]}, {"text": "zwei", "words": [{"s": 1900}]},
+                     {"text": "drei", "words": []}, {"text": "vier", "words": [{"s": 5000}]}]}
+    src = {"lines": [{"t": 1000, "text": "eins"}, {"t": 2000, "text": "zwei"}, {"t": 3000, "text": "drei"},
+                     {"t": 4000, "text": "anders"}]}
+    r = source_deviation(src, ana)
+    assert (r["src_dev_median_ms"], r["src_dev_max_abs_ms"], r["src_matched"], r["src_dev_why"]) == (0, 100, 2, None)
+    assert source_deviation(None, ana)["src_dev_why"] == "no_source"
+    assert source_deviation({"lines": []}, ana)["src_dev_median_ms"] is None
+    assert source_deviation(src, None)["src_dev_why"] == "no_result"
+    untimed = {"lines": [{"text": "eins"}, {"text": "zwei"}]}
+    r = source_deviation(untimed, ana)
+    assert r["src_dev_why"] == "untimed" and r["src_dev_median_ms"] is None and r["src_matched"] == 0

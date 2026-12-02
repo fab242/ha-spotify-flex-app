@@ -370,8 +370,11 @@ class _FakeRunner:
 
     def state(self):
         return {"running": "R" * 22, "waiting": "W" * 22, "done": 3, "dropped": 1, "failed": 2,
-                "last_errors": [{"track_id": "E" * 22, "reason": "Zeitüberschreitung", "at": 1}],
+                "last_errors": [{"track_id": "E" * 22, "reason": "Zeitüberschreitung " + "x" * 400, "at": 1}],
                 "min_mem_available_mb": 900}
+
+    def track(self, _tid):
+        return None
 
     async def stop(self):
         pass
@@ -417,7 +420,8 @@ def test_api_analysis_with_runner(tmp_path, monkeypatch):
     assert status == 200 and data["enabled"] is True
     assert data["running"] == "R" * 22 and data["waiting"] == "W" * 22
     assert (data["done"], data["dropped"], data["failed"]) == (3, 1, 2)
-    assert data["last_errors"][0]["reason"] == "Zeitüberschreitung" and data["min_mem_available_mb"] == 900
+    assert data["last_errors"][0]["reason"].startswith("Zeitüberschreitung") \
+        and len(data["last_errors"][0]["reason"]) == 200 and data["min_mem_available_mb"] == 900
     assert data["tap_messages"] == 0 and data["diag"] == []
 
 
@@ -430,13 +434,23 @@ def test_api_analysis_disabled_answers_200(tmp_path, monkeypatch):
 def test_analysis_payload_shapes():
     from collections import OrderedDict
 
+    class Runner(_FakeRunner):
+        def track(self, tid):
+            return {"lines": [{"text": "a", "words": [{"s": 1100}]}]} if tid == "T24" else None
+
+    class Lyr:
+        cache = {"spotify:track:T24": {"lines": [{"t": 1000, "text": "a"}]}}
+
     class Sync:
         tap_messages = 7
+        lyrics = Lyr()
         diag = OrderedDict((f"T{i:02d}", {"label_vs_spotify_ms": i, "latency_ms": 100, "samples": 4}) for i in range(25))
 
-    data = server.analysis_payload(_FakeRunner(), Sync())
+    data = asyncio.run(server.analysis_payload(Runner(), Sync()))
     assert data["tap_messages"] == 7 and len(data["diag"]) == 20
     assert data["diag"][0]["track_id"] == "T24" and data["diag"][-1]["track_id"] == "T05"   # neueste zuerst
     assert data["diag"][0]["label_vs_spotify_ms"] == 24
-    off = server.analysis_payload(None, None)           # Dienst ohne Analyse und ohne LyricSync
+    assert data["diag"][0]["src_dev_median_ms"] == 100 and data["diag"][0]["src_matched"] == 1
+    assert data["diag"][1]["src_dev_median_ms"] is None and data["diag"][1]["src_dev_why"] == "no_result"
+    off = asyncio.run(server.analysis_payload(None, None))     # Dienst ohne Analyse und ohne LyricSync
     assert off["enabled"] is False and off["diag"] == [] and off["tap_messages"] == 0

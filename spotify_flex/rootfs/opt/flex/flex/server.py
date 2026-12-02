@@ -27,7 +27,7 @@ from .announce import Announcer, MediaPrep
 from .clock import Clock
 from .analysis.runner import AnalysisRunner
 from .analysis.store import Store
-from .lyricsync import Lyrics, LyricSync, PlaylistIndex
+from .lyricsync import Lyrics, LyricSync, PlaylistIndex, source_deviation
 from .receiver import MetaPipe, OwnTone
 from .soloist import SOLOIST_BASE, SoloistManager
 from .soloist_client import SoloistClient
@@ -417,14 +417,22 @@ class App:
 
 
 # ---------------------------------------------------------------- web layer
-def analysis_payload(runner, lyricsync) -> dict:
-    """Reiter „Analyse“: Zustand der Warteschlange plus Zeitzuordnung der letzten 20 Titel (neueste zuerst).
+async def analysis_payload(runner, lyricsync) -> dict:
+    """Reiter „Analyse“: Zustand der Warteschlange plus Zeitzuordnung der letzten 20 Titel (neueste zuerst),
+    je Titel mit der Abweichung der Analyse zu den Quellzeiten (nur Zwischenspeicher, kein neuer Abruf).
     Nur Titel-IDs und Zeitwerte, ohne Optionen oder Kontodaten."""
     state = runner.state() if runner is not None else {
         "running": None, "waiting": None, "done": 0, "dropped": 0, "failed": 0,
         "last_errors": [], "min_mem_available_mb": None}
+    state["last_errors"] = [{**e, "reason": str(e.get("reason") or "")[:200]} for e in state.get("last_errors") or []]
     diag = getattr(lyricsync, "diag", None) or {}
-    recent = [{"track_id": tid, **d} for tid, d in list(diag.items())[-20:]][::-1]
+    cache = getattr(getattr(lyricsync, "lyrics", None), "cache", None) or {}
+    recent = []
+    for n, (tid, d) in enumerate(list(diag.items())[-20:][::-1]):
+        if n:
+            await asyncio.sleep(0)                      # Dateien lesen, ohne die Ereignisschleife zu blockieren
+        res = runner.track(tid) if runner is not None and hasattr(runner, "track") else None
+        recent.append({"track_id": tid, **d, **source_deviation(cache.get(f"spotify:track:{tid}"), res)})
     return {"enabled": runner is not None, **state,
             "tap_messages": getattr(lyricsync, "tap_messages", 0), "diag": recent}
 
@@ -873,7 +881,7 @@ def build_app() -> web.Application:
 
     @r.get("/api/analysis")
     async def api_analysis(_request):
-        return ok(analysis_payload(getattr(flex, "analysis", None), getattr(flex, "lyricsync", None)))
+        return ok(await analysis_payload(getattr(flex, "analysis", None), getattr(flex, "lyricsync", None)))
 
     @r.get("/api/lyrics/health")
     async def api_lyrics_health(_request):

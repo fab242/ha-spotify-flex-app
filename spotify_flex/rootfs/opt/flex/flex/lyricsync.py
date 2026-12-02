@@ -342,6 +342,31 @@ class Lyrics:
         return plain
 
 
+def source_deviation(source: dict | None, analysed: dict | None) -> dict:
+    """Nur lesender Vergleich für die Diagnose: Zeilenstart der Analyse (erstes Wort) minus Zeilenstart der
+    Quelle (synchroner Text), Zeilen nach Index gepaart, nur bei gleichem Text. Fehlt eine Seite: None mit Grund."""
+    none = {"src_dev_median_ms": None, "src_dev_max_abs_ms": None, "src_matched": 0}
+    if not analysed:
+        return {**none, "src_dev_why": "no_result"}
+    if not source or not source.get("lines"):
+        return {**none, "src_dev_why": "no_source"}
+    src = source["lines"]
+    if not any(isinstance(l.get("t"), (int, float)) for l in src):
+        return {**none, "src_dev_why": "untimed"}
+    devs = []
+    for a, b in zip(analysed.get("lines") or [], src):
+        words = a.get("words") or []
+        if not words or not isinstance(b.get("t"), (int, float)):
+            continue
+        if str(a.get("text", "")).strip() != str(b.get("text", "")).strip():
+            continue
+        devs.append(int(words[0]["s"]) - int(b["t"]))
+    if not devs:
+        return {**none, "src_dev_why": "no_match"}
+    return {"src_dev_median_ms": round(statistics.median(devs)), "src_dev_max_abs_ms": max(abs(d) for d in devs),
+            "src_matched": len(devs), "src_dev_why": None}
+
+
 def line_times(times: list[int], analysed: list[dict], offset_ms: int | None, shift: bool) -> list[int]:
     """Zeilenzeiten auf die Zeitbasis der Wortzeiten (Aufnahme) bringen.
 

@@ -133,7 +133,7 @@ async function loadResetTargets() {
 
 async function loadAnalysis() {
   if (S.tab !== "analysis") return;   // nur abrufen, solange der Reiter sichtbar ist
-  try { S.analysis = await api("api/analysis"); } catch (_) { S.analysis = null; }
+  try { S.analysis = await api("api/analysis"); } catch (_) { S.analysis = { unreachable: true }; }
 }
 
 async function refresh(force = false) {
@@ -437,7 +437,12 @@ async function saveApp(values) {
 function viewAnalysis() {
   const a = S.analysis;
   if (!a) return `<section class="card"><h2>Analyse</h2><p class="desc">Der Zustand der Liedtext-Analyse wird geladen …</p></section>`;
-  const ms = (v) => (v === null || v === undefined ? "–" : `${v > 0 ? "+" : ""}${esc(v)} ms`);
+  if (a.unreachable) return `<section class="card"><h2>Analyse</h2><p class="desc err">Analyse nicht erreichbar. Die Seite versucht es automatisch erneut.</p></section>`;
+  const ms = (v, signed = false) => (v === null || v === undefined ? "–" : `${signed && v > 0 ? "+" : ""}${esc(v)} ms`);
+  const WHY = { no_result: "noch kein Analyseergebnis", no_source: "Quelltext nicht im Zwischenspeicher", untimed: "Quelle ohne Zeitstempel", no_match: "keine Zeile mit gleichem Text und Wortzeiten" };
+  const dev = (d) => (d.src_dev_median_ms == null
+    ? `<td title="${esc(WHY[d.src_dev_why] || "nicht verfügbar")}">–</td>`
+    : `<td title="${esc(d.src_matched)} Zeilen verglichen, größte Abweichung ${esc(d.src_dev_max_abs_ms)} ms">${ms(d.src_dev_median_ms, true)} (max. ${esc(d.src_dev_max_abs_ms)} ms)</td>`);
   const when = (t) => (t ? new Date(t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "–");
   if (!a.enabled) {
     return `<section class="card"><h2>Analyse</h2><p class="desc">Die Liedtext-Analyse ist in den App-Optionen ausgeschaltet.</p>
@@ -447,8 +452,8 @@ function viewAnalysis() {
   const errors = (a.last_errors || []).length
     ? `<dl class="kv">${a.last_errors.map((e) => `<dt>${esc(when(e.at))}</dt><dd>${esc(e.track_id)}: ${esc(e.reason)}</dd>`).join("")}</dl>`
     : `<p class="hint">Keine Fehler.</p>`;
-  const rows = (a.diag || []).map((d) => `<tr><td>${esc(d.track_id)}</td><td>${ms(d.latency_ms)}</td><td>${ms(d.label_vs_spotify_ms)}</td>
-      <td>${ms(d.label_vs_heard_ms)}</td><td>${ms(d.ahead_ms)}</td><td>${ms(d.tap_age_ms)}</td><td>${esc(d.samples ?? "–")}</td><td>${esc(when(d.at))}</td></tr>`).join("");
+  const rows = (a.diag || []).map((d) => `<tr><td>${esc(d.track_id)}</td><td>${ms(d.latency_ms)}</td><td>${ms(d.label_vs_spotify_ms, true)}</td>
+      <td>${ms(d.label_vs_heard_ms, true)}</td>${dev(d)}<td>${ms(d.ahead_ms)}</td><td>${ms(d.tap_age_ms)}</td><td>${esc(d.samples ?? "–")}</td><td>${esc(when(d.at))}</td></tr>`).join("");
   return `<section class="card"><h2>Analyse</h2>
       <dl class="kv"><dt>Zustand</dt><dd>${state}</dd>
         <dt>Wartend</dt><dd>${a.waiting ? esc(a.waiting) : "–"}</dd>
@@ -457,8 +462,8 @@ function viewAnalysis() {
         <dt>Abzweig-Nachrichten</dt><dd>${esc(a.tap_messages)}</dd></dl></section>
     <section class="card"><h2>Letzte Fehler</h2>${errors}</section>
     <section class="card"><h2>Zeitzuordnung je Titel</h2>
-      <p class="desc">Die letzten 20 Titel. „Aufnahme zu hörbar“ ist die Abweichung der aufgenommenen Liedtextzeit zur hörbaren Position (Spotify-Position minus Latenz).</p>
-      ${rows ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Titel</th><th>Latenz</th><th>Aufnahme zu Spotify</th><th>Aufnahme zu hörbar</th><th>Vorlauf</th><th>Aufnahmealter</th><th>Messwerte</th><th>Zeit</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      <p class="desc">Die letzten 20 Titel. <b>Latenz</b>: gemessene Verzögerung Spotify-Position bis hörbar. <b>Aufnahme zu Spotify</b> und <b>zu hörbar</b>: wie weit die Zeit des aufgenommenen Audios von der Spotify-Position bzw. der hörbaren Position (Spotify minus Latenz) abweicht – das prüft die Zuordnung der App. <b>Analyse zu Quellzeiten</b>: Median der Differenz zwischen dem ersten Wort jeder analysierten Zeile und dem Zeitstempel derselben Zeile im Quelltext – das prüft die Analyse. <b>Vorlauf</b> und <b>Aufnahmealter</b>: Vorsprung und Alter des abgezweigten Audios.</p>
+      ${rows ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Titel</th><th>Latenz</th><th>Aufnahme zu Spotify</th><th>Aufnahme zu hörbar</th><th>Analyse zu Quellzeiten</th><th>Vorlauf</th><th>Aufnahmealter</th><th>Messwerte</th><th>Zeit</th></tr></thead><tbody>${rows}</tbody></table></div>`
         : `<p class="hint">Noch keine Zuordnung gemessen. Sie entsteht, sobald ein Titel aufgenommen wird.</p>`}</section>`;
 }
 

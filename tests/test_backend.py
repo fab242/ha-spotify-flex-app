@@ -360,3 +360,83 @@ def test_soloist_check_endpoint(tmp_path, monkeypatch):
                 await rn.cleanup()
 
     asyncio.run(run())
+
+
+class _FakeRunner:
+    """Ersatz für AnalysisRunner: nur state() und stop()."""
+
+    def __init__(self, *_a, **_k):
+        pass
+
+    def state(self):
+        return {"running": "R" * 22, "waiting": "W" * 22, "done": 3, "dropped": 1, "failed": 2,
+                "last_errors": [{"track_id": "E" * 22, "reason": "Zeitüberschreitung", "at": 1}],
+                "min_mem_available_mb": 900}
+
+    async def stop(self):
+        pass
+
+
+def _get_analysis(tmp_path, monkeypatch, options, fake_runner):
+    async def run():
+        monkeypatch.setattr(const, "TOKEN_FILE", str(tmp_path / "tok.json"))
+        monkeypatch.setattr(oauth, "TOKEN_FILE", str(tmp_path / "tok.json"))
+        monkeypatch.setattr(server, "OPTIONS_FILE", str(tmp_path / "opt.json"))
+        monkeypatch.setattr(groups, "GROUPS_FILE", str(tmp_path / "groups.json"))
+        monkeypatch.setattr(hassbridge, "API_TOKEN_FILE", str(tmp_path / "api_token"))
+        monkeypatch.setattr(speakercfg, "SPEAKERS_FILE", str(tmp_path / "speakers.json"))
+        monkeypatch.setattr(hassbridge, "install_integration", lambda: "current")
+        monkeypatch.setattr(server.SoloistManager, "loop", _idle_loop)
+        if fake_runner:
+            monkeypatch.setattr(server, "AnalysisRunner", _FakeRunner)
+        (tmp_path / "opt.json").write_text(json.dumps({"client_id": "abc123", **options}))
+        runners = []
+        for factory, port in ((fake_soloist, 8771), (fake_owntone, 3689)):
+            runner = web.AppRunner(await factory())
+            await runner.setup()
+            await web.TCPSite(runner, "127.0.0.1", port).start()
+            runners.append(runner)
+        runner = web.AppRunner(server.build_app())
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 8099).start()
+        try:
+            token = (tmp_path / "api_token").read_text()
+            async with aiohttp.ClientSession(headers={"Authorization": f"Bearer {token}"}) as s:
+                async with s.get("http://127.0.0.1:8099/api/analysis") as r:
+                    return r.status, await r.json()
+        finally:
+            await runner.cleanup()
+            for rn in runners:
+                await rn.cleanup()
+
+    return asyncio.run(run())
+
+
+def test_api_analysis_with_runner(tmp_path, monkeypatch):
+    status, data = _get_analysis(tmp_path, monkeypatch, {}, fake_runner=True)
+    assert status == 200 and data["enabled"] is True
+    assert data["running"] == "R" * 22 and data["waiting"] == "W" * 22
+    assert (data["done"], data["dropped"], data["failed"]) == (3, 1, 2)
+    assert data["last_errors"][0]["reason"] == "Zeitüberschreitung" and data["min_mem_available_mb"] == 900
+    assert data["tap_messages"] == 0 and data["diag"] == []
+
+
+def test_api_analysis_disabled_answers_200(tmp_path, monkeypatch):
+    status, data = _get_analysis(tmp_path, monkeypatch, {"lyrics_analysis": False}, fake_runner=False)
+    assert status == 200 and data["enabled"] is False
+    assert data["diag"] == [] and data["last_errors"] == []
+
+
+def test_analysis_payload_shapes():
+    from collections import OrderedDict
+
+    class Sync:
+        tap_messages = 7
+        diag = OrderedDict((f"T{i:02d}", {"label_vs_spotify_ms": i, "latency_ms": 100, "samples": 4}) for i in range(25))
+
+    data = server.analysis_payload(_FakeRunner(), Sync())
+    assert data["tap_messages"] == 7 and len(data["diag"]) == 20
+    assert data["diag"][0]["track_id"] == "T24" and data["diag"][-1]["track_id"] == "T05"   # neueste zuerst
+    assert data["diag"][0]["label_vs_spotify_ms"] == 24
+    off = server.analysis_payload(None, None)           # Dienst ohne Analyse und ohne LyricSync
+    assert off["enabled"] is False and off["diag"] == [] and off["tap_messages"] == 0

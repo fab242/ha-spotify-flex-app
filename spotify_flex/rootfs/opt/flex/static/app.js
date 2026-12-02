@@ -12,7 +12,7 @@ const ICON = {
 };
 const svg = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
-const S = { tab: "accounts", state: null, speakers: [], groups: [], editGroup: null, busy: new Set(), openSpk: null, app: null, eq: null, eqDrag: null, reset: { targets: null, preview: null, kind: "", pl: "" } };
+const S = { tab: "accounts", state: null, speakers: [], groups: [], editGroup: null, busy: new Set(), openSpk: null, app: null, eq: null, eqDrag: null, analysis: null, reset: { targets: null, preview: null, kind: "", pl: "" } };
 
 /* ------------------------------------------------------------ HA-Design übernehmen */
 const THEME_VARS = [
@@ -131,8 +131,13 @@ async function loadResetTargets() {
   try { S.reset.targets = await api("api/lyrics/reset/targets"); } catch (_) { S.reset.targets = null; }
 }
 
+async function loadAnalysis() {
+  if (S.tab !== "analysis") return;   // nur abrufen, solange der Reiter sichtbar ist
+  try { S.analysis = await api("api/analysis"); } catch (_) { S.analysis = null; }
+}
+
 async function refresh(force = false) {
-  await Promise.all([loadState(), loadSpeakers(), loadApp(), loadEq(), loadResetTargets()]);
+  await Promise.all([loadState(), loadSpeakers(), loadApp(), loadEq(), loadResetTargets(), loadAnalysis()]);
   if (force || (!typing() && S.eqDrag === null)) render();
 }
 
@@ -153,8 +158,8 @@ function render() {
   document.querySelectorAll("#tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === S.tab)));
   const view = $("#view");
   if (!S.state) { view.innerHTML = `<section class="card"><h2>Spotify Flex startet …</h2><p class="desc">Die Dienste der App starten gerade. Diese Seite aktualisiert sich selbst.</p></section>`; return; }
-  if (!["accounts", "speakers", "eq", "system"].includes(S.tab)) S.tab = "speakers"; // früherer Reiter „Gruppen“
-  view.innerHTML = { accounts: viewAccounts, speakers: () => viewSpeakers() + viewGroups(), eq: viewEq, system: viewSystem }[S.tab]();
+  if (!["accounts", "speakers", "eq", "analysis", "system"].includes(S.tab)) S.tab = "speakers"; // früherer Reiter „Gruppen“
+  view.innerHTML = { accounts: viewAccounts, speakers: () => viewSpeakers() + viewGroups(), eq: viewEq, analysis: viewAnalysis, system: viewSystem }[S.tab]();
   if (S.tab === "eq" && S.eq) eqRedraw();  // jetzt mit der echten Breite zeichnen
 }
 
@@ -429,6 +434,34 @@ async function saveApp(values) {
   if (r.restarted) setTimeout(() => refresh(false), 6000);
 }
 
+function viewAnalysis() {
+  const a = S.analysis;
+  if (!a) return `<section class="card"><h2>Analyse</h2><p class="desc">Der Zustand der Liedtext-Analyse wird geladen …</p></section>`;
+  const ms = (v) => (v === null || v === undefined ? "–" : `${v > 0 ? "+" : ""}${esc(v)} ms`);
+  const when = (t) => (t ? new Date(t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "–");
+  if (!a.enabled) {
+    return `<section class="card"><h2>Analyse</h2><p class="desc">Die Liedtext-Analyse ist in den App-Optionen ausgeschaltet.</p>
+      <dl class="kv"><dt>Abzweig-Nachrichten</dt><dd>${esc(a.tap_messages)}</dd></dl></section>`;
+  }
+  const state = a.running ? `Analysiert gerade Titel ${esc(a.running)}` : a.waiting ? "Wartet auf freien Arbeitsspeicher" : "Bereit, kein Auftrag";
+  const errors = (a.last_errors || []).length
+    ? `<dl class="kv">${a.last_errors.map((e) => `<dt>${esc(when(e.at))}</dt><dd>${esc(e.track_id)}: ${esc(e.reason)}</dd>`).join("")}</dl>`
+    : `<p class="hint">Keine Fehler.</p>`;
+  const rows = (a.diag || []).map((d) => `<tr><td>${esc(d.track_id)}</td><td>${ms(d.latency_ms)}</td><td>${ms(d.label_vs_spotify_ms)}</td>
+      <td>${ms(d.label_vs_heard_ms)}</td><td>${ms(d.ahead_ms)}</td><td>${ms(d.tap_age_ms)}</td><td>${esc(d.samples ?? "–")}</td><td>${esc(when(d.at))}</td></tr>`).join("");
+  return `<section class="card"><h2>Analyse</h2>
+      <dl class="kv"><dt>Zustand</dt><dd>${state}</dd>
+        <dt>Wartend</dt><dd>${a.waiting ? esc(a.waiting) : "–"}</dd>
+        <dt>Fertig</dt><dd>${esc(a.done)}</dd><dt>Verworfen</dt><dd>${esc(a.dropped)}</dd><dt>Fehlgeschlagen</dt><dd>${esc(a.failed)}</dd>
+        <dt>Freier Speicher (Minimum)</dt><dd>${a.min_mem_available_mb == null ? "–" : `${esc(a.min_mem_available_mb)} MB`}</dd>
+        <dt>Abzweig-Nachrichten</dt><dd>${esc(a.tap_messages)}</dd></dl></section>
+    <section class="card"><h2>Letzte Fehler</h2>${errors}</section>
+    <section class="card"><h2>Zeitzuordnung je Titel</h2>
+      <p class="desc">Die letzten 20 Titel. „Aufnahme zu hörbar“ ist die Abweichung der aufgenommenen Liedtextzeit zur hörbaren Position (Spotify-Position minus Latenz).</p>
+      ${rows ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Titel</th><th>Latenz</th><th>Aufnahme zu Spotify</th><th>Aufnahme zu hörbar</th><th>Vorlauf</th><th>Aufnahmealter</th><th>Messwerte</th><th>Zeit</th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : `<p class="hint">Noch keine Zuordnung gemessen. Sie entsteht, sobald ein Titel aufgenommen wird.</p>`}</section>`;
+}
+
 function viewSystem() {
   const st = S.state;
   const integ = { installed: "installiert – Home Assistant einmal neu starten", updated: "aktualisiert – Home Assistant einmal neu starten", current: "installiert und aktuell", disabled: "in den App-Optionen ausgeschaltet", unavailable: "konnte nicht installiert werden (kein Zugriff auf den HA-Ordner)", error: "Fehler – siehe Protokoll" }[st.integration] || "unbekannt";
@@ -485,7 +518,7 @@ async function saveSpeaker(id, values) {
 
 document.addEventListener("click", async (ev) => {
   const tab = ev.target.closest("#tabs button");
-  if (tab) { S.tab = tab.dataset.tab; S.editGroup = null; try { localStorage.setItem("sf-tab", S.tab); } catch (_) { /* privat */ } render(); return; }
+  if (tab) { S.tab = tab.dataset.tab; S.editGroup = null; try { localStorage.setItem("sf-tab", S.tab); } catch (_) { /* privat */ } render(); if (S.tab === "analysis") loadAnalysis().then(render); return; }
   const el = ev.target.closest("[data-act]");
   if (!el) return;
   const act = el.dataset.act;

@@ -417,6 +417,18 @@ class App:
 
 
 # ---------------------------------------------------------------- web layer
+def analysis_payload(runner, lyricsync) -> dict:
+    """Reiter „Analyse“: Zustand der Warteschlange plus Zeitzuordnung der letzten 20 Titel (neueste zuerst).
+    Nur Titel-IDs und Zeitwerte, ohne Optionen oder Kontodaten."""
+    state = runner.state() if runner is not None else {
+        "running": None, "waiting": None, "done": 0, "dropped": 0, "failed": 0,
+        "last_errors": [], "min_mem_available_mb": None}
+    diag = getattr(lyricsync, "diag", None) or {}
+    recent = [{"track_id": tid, **d} for tid, d in list(diag.items())[-20:]][::-1]
+    return {"enabled": runner is not None, **state,
+            "tap_messages": getattr(lyricsync, "tap_messages", 0), "diag": recent}
+
+
 def build_app() -> web.Application:
     flex = App()
 
@@ -858,6 +870,10 @@ def build_app() -> web.Application:
     async def api_lyrics_coverage(request):
         data = await body(request)
         return ok(await flex.lyricsync.coverage([str(u) for u in data.get("uris") or []][:2000]))
+
+    @r.get("/api/analysis")
+    async def api_analysis(_request):
+        return ok(analysis_payload(getattr(flex, "analysis", None), getattr(flex, "lyricsync", None)))
 
     @r.get("/api/lyrics/health")
     async def api_lyrics_health(_request):

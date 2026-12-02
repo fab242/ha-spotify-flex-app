@@ -43,7 +43,7 @@ jobs:
           import json, re, subprocess, sys
           docker = open("spotify_flex/Dockerfile").read()
           build = json.load(open("spotify_flex/build.yaml"))["build_from"]
-          pins = re.findall(r"^FROM (\S+@sha256:[0-9a-f]{64})", docker, re.M)
+          pins = sorted(set(re.findall(r"^FROM (\S+@sha256:[0-9a-f]{64})", docker, re.M)))  # build und wheels teilen einen Digest
           stages = dict(re.findall(r"^FROM (\S+@sha256:[0-9a-f]{64}) AS base-(\w+)$", docker, re.M))
           stages = {arch: image for image, arch in stages.items()}
           if len(pins) != 2 or stages != build:

@@ -41,6 +41,10 @@ NAME="$(jq -r '.device_name // empty' "$OPTIONS" 2>/dev/null || true)"
 EXTRA=()
 [ "$(jq -r '.soloist_verbose // false' "$OPTIONS" 2>/dev/null || true)" = "true" ] && EXTRA=(-v)
 
+# Soloists eigener mDNS-Teil meldet jede zu große Antwort auf Legacy-Unicast-Anfragen; das flutet das Log.
+# Gefiltert wird nur diese Meldung (Avahi kürzt lange Zeilen, daher das kurze Muster).
+exec > >(grep --line-buffered -v -E 'not fitting in l') 2>&1
+
 export XDG_RUNTIME_DIR=/run/pw
 date +%s > "$STATE_DIR/soloist.start"
 exec "$BIN" -n "$NAME" -k "$KEY" -i 100 -D /data/soloist/state -C /data/soloist/cache \

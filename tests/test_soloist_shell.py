@@ -164,3 +164,15 @@ def test_run_verbose_option_adds_v(env):
     args = env["started"].read_text().splitlines()
     assert args[-1] == "-v" and args[:4] == ["-n", "Home Flex", "-k", "testkey"]
     assert "testkey" not in res.stdout + res.stderr
+
+
+def test_run_filters_soloist_mdns_flood(env):
+    env["soloist"].write_text('#!/bin/sh\necho "Record [x._daap._tcp.local IN TXT \\"a=b\\" ; ttl=4500] not fitting in lega"\n'
+                              'echo "08:41:47 I [f:248] became active device"\n')
+    options = env["state"].parent / "options.json"
+    options.write_text(json.dumps({"soloist_api_key": "testkey", "device_name": "Home Flex"}))
+    e = dict(env["env"], FLEX_OPTIONS_FILE=str(options))
+    res = subprocess.run(["bash", str(S6 / "run")], env=e, capture_output=True, text=True, timeout=10)
+    assert res.returncode == 0, res.stderr
+    assert "became active device" in res.stdout
+    assert "not fitting" not in res.stdout + res.stderr

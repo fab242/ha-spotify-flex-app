@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.0-b1.3
+
+- Log: Die Meldung „not fitting in legacy unicast packet“ stammt aus Soloists eigenem mDNS-Teil und wird jetzt auch in dessen Ausgabe gefiltert.
+
 ## 2.0.0-b1.2
 
 - Neue Option „Ausführliches Soloist-Log“ (`soloist_verbose`, Standard aus) zur Fehlersuche.

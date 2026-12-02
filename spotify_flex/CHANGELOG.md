@@ -3,7 +3,7 @@
 ## 2.0.0-b2
 
 - Die Liedtext-Analyse läuft jetzt in der App selbst, als Kindprozess mit niedriger Priorität.
-- Der externe Aligner und seine Optionen (Adresse und Token) entfallen; alte Optionsdateien werden automatisch bereinigt.
+- Der externe Aligner und seine Optionen (Adresse und Token) entfallen; die alten Einträge werden beim nächsten Speichern der Optionen entfernt.
 - Neuer Reiter „Analyse“ und `GET /api/analysis` mit Zeitdiagnose je Titel.
 - Speichergrenze: Die Analyse startet nur, wenn mindestens 1500 MB frei sind.
 

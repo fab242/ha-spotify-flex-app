@@ -175,3 +175,8 @@ select.field option:checked { background-color: var(--primary-color); color: var
 .pchip[aria-pressed="true"] { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
 @media (max-width: 600px) { .eq-presets { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; } .pchip { flex: none; } }
 @media (max-width: 420px) { .tabs button { padding: 10px 11px; } }
+
+.tbl-wrap { overflow-x: auto; }
+.tbl { border-collapse: collapse; width: 100%; font-size: .85rem; }
+.tbl th, .tbl td { text-align: left; padding: 4px 10px 4px 0; white-space: nowrap; }
+.tbl th { color: var(--secondary-text-color); font-weight: 500; }

@@ -400,7 +400,7 @@ async def test_lyrics_play_pending_service(hass: HomeAssistant, fake: FakeApp) -
 
 
 async def test_beat_attributes_from_app(hass: HomeAssistant, fake: FakeApp) -> None:
-    """Takt aus dem Analyse-Container wird als Attribut durchgereicht (ohne Recorder)."""
+    """Takt aus der App-Analyse wird als Attribut durchgereicht (ohne Recorder)."""
     fake.state["player"]["track"].update(beats={"bpm": 123.4, "offset_ms": 210, "confidence": 0.8,
                                                 "covered_ms": 45000})
     await _setup_via_discovery(hass)

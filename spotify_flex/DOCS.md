@@ -47,6 +47,8 @@ Die Kachel **Spotify Flex Flow** ist ein eigenes HACS-Paket: [fab242/spotify-fle
 
 ### Liedtext exakt (Liedtext-Analyse)
 
+> **Neu ab 2.0.0-b2:** Die Analyse läuft jetzt in der App selbst. Ein getrennter Container und eine Adresse sind nicht mehr nötig. Die vollständige Neufassung dieses Abschnitts folgt später; die Beschreibung unten gilt noch dem alten Container.
+
 Mit dem Container **flex-lyrics-aligner** im Heimnetz (z. B. auf Unraid, Anleitung im Repo [fab242/flex-lyrics-aligner](https://github.com/fab242/flex-lyrics-aligner)) legt eine lokale KI den Liedtext Wort für Wort an die gespielte Aufnahme an. Zeilenwechsel und springender Punkt sitzen dann auf etwa 1/20 s genau.
 
 * Unter *Konfiguration* → *Liedtext-Analyse (Adresse)* die Adresse eintragen, z. B. `http://192.168.0.83:8770`.

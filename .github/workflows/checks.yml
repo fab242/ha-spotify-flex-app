@@ -22,8 +22,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Install Python and PCM test dependencies
-        run: python -m pip install pytest aiohttp numpy
+      - name: Install Python, PCM and analysis test dependencies
+        # requirements-analysis.txt: dieselben Pakete wie im App-Image (onnxruntime, ctc-forced-aligner, scipy, …;
+        # CPU-Wheels, das Modell selbst brauchen die Tests nicht)
+        run: python -m pip install pytest -r spotify_flex/requirements-analysis.txt
       - name: Run full Python suite including lyrics PCM and autoplay
         run: python -m pytest -q tests
       - name: Compile PCM equalizer with warnings as errors

@@ -25,7 +25,9 @@ from .speakercfg import SpeakerConfig
 from .eq import Equalizer, EqError
 from .announce import Announcer, MediaPrep
 from .clock import Clock
-from .lyricsync import AlignerClient, Lyrics, LyricSync, PlaylistIndex
+from .analysis.runner import AnalysisRunner
+from .analysis.store import Store
+from .lyricsync import Lyrics, LyricSync, PlaylistIndex, source_deviation
 from .receiver import MetaPipe, OwnTone
 from .soloist import SOLOIST_BASE, SoloistManager
 from .soloist_client import SoloistClient
@@ -111,11 +113,12 @@ class App:
                                       lambda: str(self.options.get("device_name") or "Home Flex"))
         self.soloist = SoloistManager(SOLOIST_BASE, playing=self.is_playing,
                                       notify=lambda title, msg: hassbridge.notify(self.session, title, msg))
-        url = str(self.options.get("lyrics_aligner_url") or "").strip()
+        self.analysis = (AnalysisRunner(Store(), threads=self.options.get("analysis_threads", 3))
+                         if self.options.get("lyrics_analysis", True) is not False else None)
         self.lyricsync = LyricSync(self.session, Lyrics(self.session, VERSION,
                                                          self.options.get("lyrics_extra_sources", True) is not False,
                                                          custom_dir="/data/lyrics_custom"),
-                                   AlignerClient(self.session, url, str(self.options.get("lyrics_aligner_token") or "")) if url else None,
+                                   self.analysis,
                                    lambda: (self.status, self.status_at), no_lyrics_file="/data/lyrics_none_v2.json",
                                    latency=self.latency_ms, clock=self.clock,
                                    dynamics_notify=lambda data: self.broadcast({"type": "dynamics", "data": data}),
@@ -168,6 +171,8 @@ class App:
         self.stop.set()
         if getattr(self, "lyricsync", None):
             await self.lyricsync.stop()
+        if getattr(self, "analysis", None):
+            await self.analysis.stop()           # laufende Analyse beenden, Wartendes verwerfen
         for t in self.tasks:
             t.cancel()
         for ws in list(self.sockets):
@@ -343,7 +348,7 @@ class App:
                 "spotify_position_ms": track.get("position"),
                 "latency_ms": round(self.latency_ms()) if self.latency_ms() is not None else None,
                 "duration_ms": track.get("duration"),
-                # Takt (Tempo, Taktstart in Titelposition, Vertrauen) aus dem Analyse-Container
+                # Takt (Tempo, Taktstart in Titelposition, Vertrauen) aus der App-Analyse
                 "beats": self.lyricsync.beats_for((track.get("uri") or "").rpartition(":")[2])
                 if getattr(self, "lyricsync", None) else None,
                 "dynamics": self.lyricsync.dynamics_for((track.get("uri") or "").rpartition(":")[2])
@@ -412,6 +417,26 @@ class App:
 
 
 # ---------------------------------------------------------------- web layer
+async def analysis_payload(runner, lyricsync) -> dict:
+    """Reiter „Analyse“: Zustand der Warteschlange plus Zeitzuordnung der letzten 20 Titel (neueste zuerst),
+    je Titel mit der Abweichung der Analyse zu den Quellzeiten (nur Zwischenspeicher, kein neuer Abruf).
+    Nur Titel-IDs und Zeitwerte, ohne Optionen oder Kontodaten."""
+    state = runner.state() if runner is not None else {
+        "running": None, "waiting": None, "done": 0, "dropped": 0, "failed": 0,
+        "last_errors": [], "min_mem_available_mb": None}
+    state["last_errors"] = [{**e, "reason": str(e.get("reason") or "")[:200]} for e in state.get("last_errors") or []]
+    diag = getattr(lyricsync, "diag", None) or {}
+    cache = getattr(getattr(lyricsync, "lyrics", None), "cache", None) or {}
+    recent = []
+    for n, (tid, d) in enumerate(list(diag.items())[-20:][::-1]):
+        if n:
+            await asyncio.sleep(0)                      # Dateien lesen, ohne die Ereignisschleife zu blockieren
+        res = runner.track(tid) if runner is not None and hasattr(runner, "track") else None
+        recent.append({"track_id": tid, **d, **source_deviation(cache.get(f"spotify:track:{tid}"), res)})
+    return {"enabled": runner is not None, **state,
+            "tap_messages": getattr(lyricsync, "tap_messages", 0), "diag": recent}
+
+
 def build_app() -> web.Application:
     flex = App()
 
@@ -853,6 +878,10 @@ def build_app() -> web.Application:
     async def api_lyrics_coverage(request):
         data = await body(request)
         return ok(await flex.lyricsync.coverage([str(u) for u in data.get("uris") or []][:2000]))
+
+    @r.get("/api/analysis")
+    async def api_analysis(_request):
+        return ok(await analysis_payload(getattr(flex, "analysis", None), getattr(flex, "lyricsync", None)))
 
     @r.get("/api/lyrics/health")
     async def api_lyrics_health(_request):

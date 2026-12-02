@@ -140,7 +140,7 @@ def test_worker_is_started_like_b22_and_result_is_merged_into_the_store(tmp_path
         await settle()
         stored = r.store.get(A)
         assert stored["complete"] and stored["aligned"] == 2 and stored["beats"]["bpm"] == 120.0
-        assert r.track(A)["aligned"] == 2 and r.lookup([A, B, "kaputt!"]) == {
+        assert r.track(A)["aligned"] == 2 and await r.lookup([A, B, "kaputt!"]) == {
             A: {"aligned": 2, "total": 2, "complete": True}}
         st = r.state()
         assert st["done"] == 1 and st["failed"] == 0 and st["running"] is None
@@ -265,8 +265,11 @@ def test_timeout_grows_with_audio_length(tmp_path):
 
 def test_stubborn_child_is_killed_after_grace(tmp_path):
     async def run():
-        r, spawn = make(tmp_path, spawn=FakeSpawn(stubborn=True), mem_available=lambda: 100)
+        mem = [4000]
+        r, spawn = make(tmp_path, spawn=FakeSpawn(stubborn=True), mem_available=lambda: mem[0])
         r.submit(A, META, pieces())
+        await settle()
+        mem[0] = 100
         await settle(20)
         assert spawn.procs[0].terminated and spawn.procs[0].killed
         assert r.state()["failed"] == 1
@@ -469,3 +472,115 @@ def test_real_hanging_child_is_terminated_on_stop(tmp_path):
         assert procs[0].returncode is not None and procs[0].returncode < 0
         assert r.state()["running"] is None and r.store.ids() == set()
     asyncio.run(run())
+
+
+# ------------------------------------------------------------- Nachbesserung: Speicher, Abbruch, Aufräumen
+def _pending_tasks():
+    return [t for t in asyncio.all_tasks() if t is not asyncio.current_task() and not t.done()]
+
+
+def test_low_memory_before_start_fails_without_spawn(tmp_path):
+    async def run():
+        r, spawn = make(tmp_path, mem_available=lambda: 1400)
+        r.submit(A, META, pieces())
+        await settle()
+        assert not spawn.calls
+        st = r.state()
+        assert st["failed"] == 1 and "Speicher" in st["last_errors"][0]["reason"] and st["running"] is None
+    asyncio.run(run())
+
+
+def test_stop_during_grace_period_kills_stubborn_child_and_leaves_no_tasks(tmp_path):
+    async def run():
+        mem = [4000]
+        r, spawn = make(tmp_path, spawn=FakeSpawn(stubborn=True), mem_available=lambda: mem[0])
+        r.kill_grace_s = 30                                             # Frist läuft noch, wenn stop() kommt
+        r.submit(A, META, pieces())
+        await settle()
+        mem[0] = 100                                                    # Speicher-Grenze: terminate()
+        await settle()
+        proc = spawn.procs[0]
+        assert proc.terminated and not proc.killed and proc.returncode is None
+        await asyncio.wait_for(r.stop(), 2)
+        assert proc.killed and proc.returncode == -9
+        await asyncio.sleep(0)
+        assert _pending_tasks() == []
+        assert r.state()["running"] is None and r.store.ids() == set()
+    asyncio.run(run())
+
+
+def test_stop_while_child_is_starting_kills_it(tmp_path):
+    async def run():
+        gate = asyncio.Event()
+
+        class SlowSpawn(FakeSpawn):
+            async def __call__(self, *a, **k):
+                await gate.wait()
+                return await super().__call__(*a, **k)
+        spawn = SlowSpawn()
+        r, _ = make(tmp_path, spawn=spawn)
+        r.submit(A, META, pieces())
+        await settle()
+        stopper = asyncio.ensure_future(r.stop())
+        await settle()
+        assert not stopper.done()                                       # wartet auf das entstehende Kind
+        gate.set()
+        await asyncio.wait_for(stopper, 2)
+        assert spawn.procs[0].killed and spawn.procs[0].returncode == -9
+        await asyncio.sleep(0)
+        assert _pending_tasks() == []
+    asyncio.run(run())
+
+
+def test_unexpected_pipe_error_kills_child_before_next_job(tmp_path):
+    class BadStdin(FakeSpawn):
+        async def __call__(self, *a, **k):
+            proc = await super().__call__(*a, **k)
+            if len(self.procs) == 1:
+                def boom(data):
+                    raise RuntimeError("Pipe kaputt")
+                proc.stdin.write = boom
+            return proc
+
+    async def run():
+        spawn = BadStdin()
+        r, _ = make(tmp_path, spawn=spawn)
+        r.submit(A, META, pieces())
+        r.submit(B, META, pieces())
+        await settle()
+        assert spawn.procs[0].terminated and spawn.procs[0].returncode is not None
+        assert len(spawn.procs) == 2                                    # erst danach startet der Wartende
+        st = r.state()
+        assert st["failed"] == 1 and "Pipe kaputt" in st["last_errors"][0]["reason"]
+        await r.stop()
+    asyncio.run(run())
+
+
+def test_lookup_yields_to_the_event_loop(tmp_path):
+    async def run():
+        r, _ = make(tmp_path)
+        ids = [f"T{i:021d}" for i in range(400)]
+        for tid in ids[:200]:
+            r.store.put(dict(result(A), track_id=tid))
+        ticks = [0]
+
+        async def ticker():
+            while True:
+                ticks[0] += 1
+                await asyncio.sleep(0)
+        t = asyncio.ensure_future(ticker())
+        await asyncio.sleep(0)
+        start = ticks[0]
+        got = await r.lookup(ids)
+        t.cancel()
+        assert len(got) == 200 and got[ids[0]] == {"aligned": 2, "total": 2, "complete": True}
+        assert ticks[0] - start >= 7                                     # 400 Titel: mindestens 8 Pausen
+    asyncio.run(run())
+
+
+def test_main_process_imports_neither_numpy_nor_scipy():
+    import subprocess
+    code = ("import sys; import flex.lyricsync, flex.analysis.runner, flex.analysis.store; "
+            "print(sorted(m for m in ('numpy', 'scipy') if m in sys.modules))")
+    out = subprocess.run([sys.executable, "-c", code], cwd=FLEX_DIR, capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]", out.stdout + out.stderr

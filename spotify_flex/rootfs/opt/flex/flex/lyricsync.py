@@ -1166,7 +1166,7 @@ class LyricSync:
         ids = {SPOTIFY_TRACK.match(u).group(1): u for u in uris if SPOTIFY_TRACK.match(u or "")}
         if not ids or self.analysis is None:
             return {"available": False, "exact": 0, "total": len(ids)}
-        tracks = self.analysis.lookup(list(ids))
+        tracks = await self.analysis.lookup(list(ids))
         exact = sum(1 for k, t in tracks.items() if k in ids and exact_enough(t))
         return {"available": True, "exact": exact, "total": len(ids),
                 "tracks": {ids[k]: v for k, v in tracks.items() if k in ids}}

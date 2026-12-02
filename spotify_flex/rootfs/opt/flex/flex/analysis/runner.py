@@ -21,7 +21,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from . import beats as beat_detect
+from .versions import BEATS_VERSION
 from .store import AlignError, Store, merge_record, public_track_result, valid_track
 
 _LOGGER = logging.getLogger("flex.analysis")
@@ -72,7 +72,7 @@ def plan(stored: dict | None, meta: dict) -> dict | None:
     revision = int(meta.get("mapping_revision") or 0)
     lines = list(meta.get("lines") or [])
     saved_beats = (stored or {}).get("beats") or {}
-    has_beats = bool((saved_beats.get("version") or 0) >= beat_detect.VERSION
+    has_beats = bool((saved_beats.get("version") or 0) >= BEATS_VERSION
                      and saved_beats.get("duration_ms") == duration
                      and saved_beats.get("mapping_revision") == revision)
     beats_job = None if has_beats else dict(meta, beats_only=True)
@@ -120,6 +120,9 @@ class AnalysisRunner:
         self.last_errors: deque[dict] = deque(maxlen=MAX_ERRORS)   # neuester zuerst
         self.min_mem_available_mb: int | None = None
         self._task: asyncio.Task | None = None
+        self._spawning: asyncio.Future | None = None   # Kind wird gerade gestartet
+        self._proc: Any = None                          # laufendes Kind (für stop())
+        self._comm: asyncio.Future | None = None        # stdin/stdout-Austausch mit dem Kind
         self._closed = False
         self._reset_tokens: dict[str, tuple[float, tuple[str, ...]]] = {}
 
@@ -176,18 +179,23 @@ class AnalysisRunner:
         if not os.path.exists(self.model_path):
             self._fail(job, "Modell fehlt")     # sonst würde das Kind versuchen, das Modell zu laden
             return
+        mem = self._mem()
+        if 0 <= mem < self.floor_mb:             # gar nicht erst starten (und keinen Auftrag bauen)
+            self._fail(job, f"Speicher: nur {mem} MB frei (Grenze {self.floor_mb} MB), nicht gestartet")
+            return
         body = encode_fxa1(meta, job.pieces)
         job.pieces = None
         timeout = max(MIN_TIMEOUT_S, TIMEOUT_PER_AUDIO_S * job.audio_s)
-        proc = await self._spawn(sys.executable, "-m", "flex.analysis.worker",
-                                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                                 cwd=WORKDIR, env={"ANALYSIS_THREADS": str(self.threads),
-                                                   "ANALYSIS_MODEL": self.model_path,
-                                                   "PYTHONUNBUFFERED": "1",
-                                                   "PATH": os.environ.get("PATH", "")})
+        spawning = self._spawning = asyncio.ensure_future(self._spawn(
+            sys.executable, "-m", "flex.analysis.worker",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            cwd=WORKDIR, env={"ANALYSIS_THREADS": str(self.threads), "ANALYSIS_MODEL": self.model_path,
+                              "PYTHONUNBUFFERED": "1", "PATH": os.environ.get("PATH", "")}))
+        proc = await asyncio.shield(spawning)   # Abbruch hier: stop() wartet den Start ab und beendet das Kind
+        self._spawning, self._proc = None, proc
         box = [body]
         del body
-        comm = asyncio.ensure_future(self._talk(proc, box))   # gibt das Audio frei, sobald es geschrieben ist
+        comm = self._comm = asyncio.ensure_future(self._talk(proc, box))   # gibt das Audio nach dem Schreiben frei
         reason = None
         try:
             deadline = self._now() + timeout
@@ -205,9 +213,11 @@ class AnalysisRunner:
                 await asyncio.wait({comm}, timeout=self.poll_s)
         finally:
             if not comm.done():
-                await self._kill(proc)
                 comm.cancel()
-                await asyncio.gather(comm, return_exceptions=True)
+            await asyncio.gather(comm, return_exceptions=True)
+            if proc.returncode is None:         # auch nach einem unerwarteten Fehler im Austausch
+                await self._kill(proc)
+            self._proc = self._comm = None
         if reason:
             self._fail(job, reason)
             return
@@ -254,6 +264,7 @@ class AnalysisRunner:
             return out or b""
         finally:
             reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
 
     async def _kill(self, proc: Any) -> None:
         """Erst höflich beenden, nach kurzer Frist hart."""
@@ -279,9 +290,32 @@ class AnalysisRunner:
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        await self._reap()
         if self.running is not None:
             self.running.pieces = None
             self.running = None
+
+    async def _reap(self) -> None:
+        """Nach dem Abbruch übrig Gebliebenes hart beenden: ein Kind, das gerade startete oder dessen
+        höfliches Beenden unterbrochen wurde, und den Austausch mit ihm."""
+        spawning, self._spawning = self._spawning, None
+        if spawning is not None:
+            try:
+                self._proc = await spawning
+            except Exception:  # noqa: BLE001 - Start gescheitert: kein Kind
+                pass
+        comm, self._comm = self._comm, None
+        if comm is not None:
+            comm.cancel()
+        proc, self._proc = self._proc, None
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+        if comm is not None:
+            await asyncio.gather(comm, return_exceptions=True)
 
     # ------------------------------------------------------------- Abfragen
     def track(self, track_id: str) -> dict | None:
@@ -290,10 +324,13 @@ class AnalysisRunner:
         except AlignError:
             return None
 
-    def lookup(self, ids: list[str]) -> dict[str, dict]:
+    async def lookup(self, ids: list[str]) -> dict[str, dict]:
+        """Kurzstand vieler Titel; liest Dateien und gibt dabei alle 50 Titel die Ereignisschleife frei."""
         have = self.store.ids()
         out = {}
-        for i in ids:
+        for n, i in enumerate(ids, 1):
+            if n % 50 == 0:
+                await asyncio.sleep(0)
             if i in have:
                 r = self.track(i) or {}
                 out[i] = {"aligned": r.get("aligned", 0), "total": r.get("total", 0),

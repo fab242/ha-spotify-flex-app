@@ -43,7 +43,7 @@ class FakeRunner:
         self.calls.append(("track", track_id))
         return self.result
 
-    def lookup(self, ids):
+    async def lookup(self, ids):
         self.calls.append(("lookup", list(ids)))
         return {"AAAAAAAAAAAAAAAAAAAAAA": {"complete": True, "aligned": 5, "total": 5}}
 
@@ -187,7 +187,7 @@ def test_without_analysis_nothing_is_recorded_and_coverage_is_unavailable():
 
 def test_pending_skips_exact_and_tracks_without_lyrics(tmp_path):
     class Cov(FakeRunner):
-        def lookup(self, ids):
+        async def lookup(self, ids):
             return {"AAAAAAAAAA": {"complete": True, "aligned": 4, "total": 5}, "BBBBBBBBBB": {"complete": False}}
     async def run():
         f = tmp_path / "none.json"

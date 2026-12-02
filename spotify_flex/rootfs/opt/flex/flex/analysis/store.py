@@ -11,7 +11,7 @@ import os
 import re
 from pathlib import Path
 
-from . import beats as beat_detect
+from .versions import BEATS_VERSION
 
 TRACK_ID = re.compile(r"^[A-Za-z0-9]{8,40}$")
 RESULT_VERSION = 2   # 1 = Analyse-Container (mit Dynamik); 2 = App. ``Store.get`` liest beide, ``put`` schreibt 2.
@@ -66,7 +66,7 @@ class Store:
 
 def better_beats(a: dict | None, b: dict | None) -> dict | None:
     """Das Taktergebnis mit mehr gehörtem Audio (bei Gleichstand das neuere) behalten."""
-    if not a or (a.get("version") or 0) < beat_detect.VERSION:
+    if not a or (a.get("version") or 0) < BEATS_VERSION:
         return b or a
     if not b:
         return a

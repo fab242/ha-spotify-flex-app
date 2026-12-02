@@ -10,6 +10,8 @@ from __future__ import annotations
 import numpy as np
 from scipy.signal import resample_poly
 
+from .versions import BEATS_VERSION as VERSION  # eine Quelle für Store und Runner (ohne numpy)
+
 SR_IN = 44100
 SR_B = 11025
 HOP = 128                      # ~11,6 ms
@@ -17,7 +19,6 @@ WIN = 1024
 FPS = SR_B / HOP
 BPM_MIN, BPM_MAX = 70.0, 180.0
 MIN_SECONDS = 20.0             # so viel gehörtes Audio braucht ein erstes Ergebnis
-VERSION = 1
 LAG = WIN / SR_B * 0.85      # Einsatz erscheint in der Kurve, sobald er ins Fenster rutscht (~79 ms früher)
 
 

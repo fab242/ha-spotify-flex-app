@@ -31,8 +31,7 @@ def valid_track(track_id: str) -> str:
 
 class Store:
     def __init__(self, directory: Path = Path("/data/tracks")) -> None:
-        self.dir = Path(directory)
-        self.dir.mkdir(parents=True, exist_ok=True)
+        self.dir = Path(directory)  # wird erst beim ersten Speichern angelegt
 
     def _path(self, track_id: str) -> Path:
         return self.dir / f"{valid_track(track_id)}.json"
@@ -49,6 +48,7 @@ class Store:
     def put(self, data: dict) -> None:
         """Ergebnis atomar schreiben (Version 2). Das übergebene Dict bleibt unverändert."""
         p = self._path(data["track_id"])
+        self.dir.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(dict(data, version=RESULT_VERSION), ensure_ascii=False))
         os.replace(tmp, p)

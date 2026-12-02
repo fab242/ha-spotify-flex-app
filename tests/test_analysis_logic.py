@@ -614,8 +614,10 @@ def test_store_reads_v1(tmp_path):
 
 
 def test_store_roundtrip_ids_delete_and_atomic_write(tmp_path):
-    store = Store(tmp_path / "unterordner" / "tracks")      # wird angelegt
+    store = Store(tmp_path / "unterordner" / "tracks")      # wird erst beim Speichern angelegt
+    assert not store.dir.exists()                           # App-Start legt nichts an (CI ohne /data)
     assert store.get("TNothing123") is None and store.ids() == set()
+    assert store.delete("TNothing123") is False
     store.put({"track_id": "TStore12345", "lines": [{"text": "Zeile ♪ äöü"}]})
     store.put({"track_id": "TStore67890", "lines": []})
     assert store.ids() == {"TStore12345", "TStore67890"}

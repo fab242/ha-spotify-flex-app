@@ -80,6 +80,14 @@ async def _wait(clock, seconds):
     clock.t0 += time.time() - t
 
 
+async def _until(cond, timeout=3.0):
+    """Warten, bis die Vorbereitung im Hintergrund fertig ist (statt fester Pause; CI-Runner sind langsamer)."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while not cond() and loop.time() < end:
+        await asyncio.sleep(0.01)
+
+
 def _pump(sync, clock, seconds, start_index, frames=1020, queued=0, capture_age_ms=None):
     """Abzweig-Nachrichten im Takt der Echtzeit (beschleunigt: Uhr wird mitgeschoben)."""
     idx = start_index
@@ -235,7 +243,7 @@ def test_only_tracks_from_own_playlists_are_analysed(tmp_path):
         clock.uri = "spotify:track:AAAAAAAAAAAAAAAAAAAAAA"
         clock.seek(0)
         _pump(sync, clock, 0.3, 40000)
-        await asyncio.sleep(0.15)
+        await _until(lambda: sync.feed.state != "pending")
         assert sync.feed.state == "record"
         # Titel wird zu PL2 hinzugefügt: neuer Snapshot -> beim nächsten Abspielen dabei (Drossel abgelaufen)
         content["PL2"] = ["BBBBBBBBBBBBBBBBBBBBBB"]
@@ -245,7 +253,7 @@ def test_only_tracks_from_own_playlists_are_analysed(tmp_path):
         clock.uri = "spotify:track:BBBBBBBBBBBBBBBBBBBBBB"
         clock.seek(0)
         _pump(sync, clock, 0.3, 80000)
-        await asyncio.sleep(0.15)
+        await _until(lambda: sync.feed.state != "pending")
         assert sync.feed.state == "record"
         assert "PL1" not in calls["tracks"]                                     # unveränderte nicht neu gelesen
         again = L.PlaylistIndex(list_playlists, list_tracks, path)               # bleibt über Neustarts

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.0-b1.2
+
+- Neue Option „Ausführliches Soloist-Log“ (`soloist_verbose`, Standard aus) zur Fehlersuche.
+- Avahi-Filter erkennt auch abgeschnittene „not fitting in legacy unicast packet“-Zeilen.
+
 ## 2.0.0-b1.1
 
 - Diagnose: Die App zeigt unter `/api/debug/soloist` (nur über die App-Seite) die letzten 20 Nachrichten von Soloist, um Titel- und Positionsdaten mit echten Ereignissen abzugleichen.

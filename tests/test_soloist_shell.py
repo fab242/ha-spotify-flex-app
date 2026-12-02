@@ -152,3 +152,15 @@ def test_run_default_device_name_without_value(env):
 def test_run_does_not_need_bashio():
     text = (S6 / "run").read_text()
     assert "bashio" not in text and text.startswith("#!/command/with-contenv bash\n")
+
+
+def test_run_verbose_option_adds_v(env):
+    options = env["state"].parent / "options.json"
+    options.write_text(json.dumps({"soloist_api_key": "testkey", "device_name": "Home Flex",
+                                   "soloist_verbose": True}))
+    e = dict(env["env"], FLEX_OPTIONS_FILE=str(options))
+    res = subprocess.run(["bash", str(S6 / "run")], env=e, capture_output=True, text=True, timeout=10)
+    assert res.returncode == 0, res.stderr
+    args = env["started"].read_text().splitlines()
+    assert args[-1] == "-v" and args[:4] == ["-n", "Home Flex", "-k", "testkey"]
+    assert "testkey" not in res.stdout + res.stderr

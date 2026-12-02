@@ -5,5 +5,5 @@ if ! /bin/sh /opt/flex/wait-service-ready dbus 30; then exit 1; fi
 # Logs lesbar bleiben. Warnungen und Fehler passieren den Filter. Prozesssubstitution statt Pipe:
 # avahi-daemon bleibt der per exec ersetzte, von s6 überwachte Prozess (ein Absturz startet ihn neu);
 # grep endet von selbst, sobald avahi-daemon die Pipe schließt.
-exec > >(grep --line-buffered -v -E 'Joining mDNS|Leaving mDNS|New relevant interface|Interface .* no longer relevant|Registering new address|Withdrawing address|not fitting in legacy unicast packet') 2>&1
+exec > >(grep --line-buffered -v -E 'Joining mDNS|Leaving mDNS|New relevant interface|Interface .* no longer relevant|Registering new address|Withdrawing address|not fitting in l') 2>&1
 exec avahi-daemon --no-chroot --no-drop-root -f /etc/avahi/flex-avahi.conf

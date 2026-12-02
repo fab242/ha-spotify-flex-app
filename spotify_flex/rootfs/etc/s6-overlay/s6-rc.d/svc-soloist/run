@@ -37,7 +37,11 @@ esac
 NAME="$(jq -r '.device_name // empty' "$OPTIONS" 2>/dev/null || true)"
 [ -n "$NAME" ] && [ "$NAME" != "null" ] || NAME="Home Flex"
 
+# Ausführliches Soloist-Log nur zur Fehlersuche (Option soloist_verbose, Standard aus).
+EXTRA=()
+[ "$(jq -r '.soloist_verbose // false' "$OPTIONS" 2>/dev/null || true)" = "true" ] && EXTRA=(-v)
+
 export XDG_RUNTIME_DIR=/run/pw
 date +%s > "$STATE_DIR/soloist.start"
 exec "$BIN" -n "$NAME" -k "$KEY" -i 100 -D /data/soloist/state -C /data/soloist/cache \
-  -z 512 -w 127.0.0.1:8771 -d flex_pipe
+  -z 512 -w 127.0.0.1:8771 -d flex_pipe "${EXTRA[@]}"

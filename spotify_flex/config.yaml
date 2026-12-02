@@ -1,6 +1,6 @@
 {
   "name": "Spotify Flex",
-  "version": "2.0.0-b1.1",
+  "version": "2.0.0-b1.2",
   "slug": "spotify_flex",
   "description": "Eigenständiger Spotify-Player mit Connect-Empfänger und AirPlay-Ausgabe an HomePods",
   "url": "https://github.com/fab242/ha-spotify-flex-app",
@@ -42,7 +42,8 @@
     "lyrics_extra_sources": true,
     "lyrics_analysis": true,
     "analysis_threads": 3,
-    "sync_offset_ms": 0
+    "sync_offset_ms": 0,
+    "soloist_verbose": false
   },
   "schema": {
     "device_name": "str",
@@ -52,6 +53,7 @@
     "lyrics_extra_sources": "bool?",
     "lyrics_analysis": "bool?",
     "analysis_threads": "int(1,4)?",
-    "sync_offset_ms": "int(-2000,2000)?"
+    "sync_offset_ms": "int(-2000,2000)?",
+    "soloist_verbose": "bool?"
   }
 }

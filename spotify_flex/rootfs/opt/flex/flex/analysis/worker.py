@@ -73,6 +73,9 @@ def _analyze(meta: dict, pieces: list[tuple[int, bytes]]) -> dict:
     if os.environ.get("ANALYSIS_FAKE") == "1":   # NUR FÜR TESTS: kein Modell, kein onnxruntime
         return {"fake": True, "track_id": meta.get("track_id"), "pieces": len(pieces),
                 "priority": os.getpriority(os.PRIO_PROCESS, 0)}
+    model = Path(os.environ.get("ANALYSIS_MODEL", DEFAULT_MODEL))
+    if not model.is_file():                      # sonst würde der Aligner versuchen, das Modell herunterzuladen
+        raise ValueError("Modell fehlt")
     from .session import analyze_track
     return analyze_track(meta, pieces, _LazyAligner())
 
@@ -85,7 +88,9 @@ def main() -> int:
     sys.stdout = sys.stderr
     try:
         _lower_priority()
-        meta, pieces = parse_fxa1(sys.stdin.buffer.read())
+        raw = sys.stdin.buffer.read()
+        meta, pieces = parse_fxa1(raw)
+        del raw                                  # Rohbytes freigeben, sobald sie zerlegt sind
         result, code = _analyze(meta, pieces), 0
     except BaseException as err:  # noqa: BLE001 - jeder Fehler wird gemeldet, nie ein Traceback auf stdout
         result, code = {"error": f"{type(err).__name__}: {err}" if not isinstance(err, ValueError) else str(err)}, 1

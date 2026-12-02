@@ -30,7 +30,7 @@ MODEL_PATH = "/models/align/mms-fa.onnx"
 WORKDIR = "/opt/flex"
 MAX_BODY_BYTES = 192 * 1024 * 1024     # größerer Auftrag wird abgelehnt, bevor ein Kind startet
 MIN_TIMEOUT_S = 300
-TIMEOUT_PER_AUDIO_S = 6                 # Zeitgrenze = max(300 s, 6 × Audiosekunden)
+TIMEOUT_PER_AUDIO_S = 6                 # Zeitgrenze = max(300 s, 6 × Audiosekunden × max(1, 3 / Threads))
 AUDIO_BYTES_PER_S = 44100 * 4           # 44,1 kHz Stereo s16le
 MAX_ERRORS = 5
 RESET_MAX = 500
@@ -185,7 +185,8 @@ class AnalysisRunner:
             return
         body = encode_fxa1(meta, job.pieces)
         job.pieces = None
-        timeout = max(MIN_TIMEOUT_S, TIMEOUT_PER_AUDIO_S * job.audio_s)
+        # Weniger Threads = langsamer: unter 3 Threads wächst die Grenze entsprechend
+        timeout = max(MIN_TIMEOUT_S, TIMEOUT_PER_AUDIO_S * job.audio_s * max(1.0, 3 / max(1, self.threads)))
         spawning = self._spawning = asyncio.ensure_future(self._spawn(
             sys.executable, "-m", "flex.analysis.worker",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,

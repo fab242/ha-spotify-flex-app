@@ -448,7 +448,7 @@ function viewAnalysis() {
     return `<section class="card"><h2>Analyse</h2><p class="desc">Die Liedtext-Analyse ist in den App-Optionen ausgeschaltet.</p>
       <dl class="kv"><dt>Abzweig-Nachrichten</dt><dd>${esc(a.tap_messages)}</dd></dl></section>`;
   }
-  const state = a.running ? `Analysiert gerade Titel ${esc(a.running)}` : a.waiting ? "Wartet auf freien Arbeitsspeicher" : "Bereit, kein Auftrag";
+  const state = a.running ? `Analysiert gerade Titel ${esc(a.running)}` : "Bereit, kein Auftrag";
   const errors = (a.last_errors || []).length
     ? `<dl class="kv">${a.last_errors.map((e) => `<dt>${esc(when(e.at))}</dt><dd>${esc(e.track_id)}: ${esc(e.reason)}</dd>`).join("")}</dl>`
     : `<p class="hint">Keine Fehler.</p>`;

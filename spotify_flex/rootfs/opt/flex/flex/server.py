@@ -348,7 +348,7 @@ class App:
                 "spotify_position_ms": track.get("position"),
                 "latency_ms": round(self.latency_ms()) if self.latency_ms() is not None else None,
                 "duration_ms": track.get("duration"),
-                # Takt (Tempo, Taktstart in Titelposition, Vertrauen) aus dem Analyse-Container
+                # Takt (Tempo, Taktstart in Titelposition, Vertrauen) aus der App-Analyse
                 "beats": self.lyricsync.beats_for((track.get("uri") or "").rpartition(":")[2])
                 if getattr(self, "lyricsync", None) else None,
                 "dynamics": self.lyricsync.dynamics_for((track.get("uri") or "").rpartition(":")[2])

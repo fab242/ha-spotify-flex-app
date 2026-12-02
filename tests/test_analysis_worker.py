@@ -65,3 +65,11 @@ def test_worker_sets_low_priority_and_prints_single_json_line():
     out = json.loads(res.stdout)
     assert out["priority"] >= 19
     assert out["track_id"] == "abc123"
+
+
+def test_worker_fails_fast_when_model_file_is_missing(tmp_path):
+    missing = tmp_path / "align" / "mms-fa.onnx"
+    res = run_worker(LyricSync._body(META, PIECES), ANALYSIS_MODEL=str(missing))
+    assert res.returncode == 1
+    assert json.loads(res.stdout) == {"error": "Modell fehlt"}
+    assert not missing.exists()

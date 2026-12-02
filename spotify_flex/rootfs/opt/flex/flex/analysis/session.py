@@ -568,6 +568,8 @@ def analyze_track(meta: dict, pieces: list[tuple[int, bytes]], aligner: Aligner,
     s = Session.create(track_id, duration_ms, lines, meta.get("language"), revision, beats_only)
     for pos_ms, pcm in pieces:
         s.add_audio(int(pos_ms), pcm)
+    pieces.clear()                          # auch die Liste des Aufrufers leeren: das Stereo-Audio gehört nur noch der Sitzung
+    pos_ms = pcm = None
     s.finished = True
     if s.beats_due():                       # 1. Takt zuerst, solange das Stereo-Original noch da ist
         s.detect_beats()

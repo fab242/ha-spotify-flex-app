@@ -103,7 +103,7 @@ RUN python3 -m venv /opt/venv \
 ENV ALIGNER_MODEL_DIR=/models
 RUN /opt/venv/bin/python -c "from ctc_forced_aligner import MODEL_URL, ensure_onnx_model; ensure_onnx_model('/models/align/mms-fa.onnx', MODEL_URL)" \
  && test "$(stat -c %s /models/align/mms-fa.onnx)" -gt 100000000 \
- && /opt/venv/bin/python -c "import onnxruntime as o; o.InferenceSession('/models/align/mms-fa.onnx', providers=['CPUExecutionProvider']); print('Modell ladbar')"
+ && /opt/venv/bin/python -c "import onnxruntime as o; s = o.SessionOptions(); s.graph_optimization_level = o.GraphOptimizationLevel.ORT_DISABLE_ALL; s.enable_cpu_mem_arena = False; s.enable_mem_pattern = False; s.add_session_config_entry('session.use_device_allocator_for_initializers', '1'); o.InferenceSession('/models/align/mms-fa.onnx', sess_options=s, providers=['CPUExecutionProvider']); print('Modell ladbar')"
 
 COPY --from=build /out/ /
 COPY rootfs /

@@ -805,3 +805,11 @@ def test_source_deviation_matched_missing_and_untimed():
     untimed = {"lines": [{"text": "eins"}, {"text": "zwei"}]}
     r = source_deviation(untimed, ana)
     assert r["src_dev_why"] == "untimed" and r["src_dev_median_ms"] is None and r["src_matched"] == 0
+
+
+def test_analyze_track_empties_the_callers_piece_list():
+    pieces = pieces_of(song())
+    assert pieces
+    rec = S.analyze_track(dict(META), pieces, EmitAligner())
+    assert rec["aligned"] == 5
+    assert pieces == []                  # Stereo-Audio gehört nach dem Einlesen nur noch der Sitzung

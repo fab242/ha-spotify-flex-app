@@ -584,3 +584,37 @@ def test_main_process_imports_neither_numpy_nor_scipy():
             "print(sorted(m for m in ('numpy', 'scipy') if m in sys.modules))")
     out = subprocess.run([sys.executable, "-c", code], cwd=FLEX_DIR, capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "[]", out.stdout + out.stderr
+
+
+def test_timeout_with_one_thread_is_three_times_longer(tmp_path):
+    async def run():
+        now = [0.0]
+        r, spawn = make(tmp_path, threads=1, now=lambda: now[0])
+        r.submit(A, META, pieces(60))                                   # 6 × 60 s × 3 = 1080 s
+        await settle()
+        now[0] = 1070
+        await settle()
+        assert not spawn.procs[0].terminated
+        now[0] = 1081
+        await settle()
+        assert "1080 s" in r.state()["last_errors"][0]["reason"]
+    asyncio.run(run())
+
+
+def test_timeout_with_three_threads_is_unchanged_and_short_track_keeps_floor(tmp_path):
+    async def run():
+        now = [0.0]
+        r, spawn = make(tmp_path, threads=3, now=lambda: now[0])
+        r.submit(A, META, pieces(60))                                   # 6 × 60 s = 360 s
+        await settle()
+        now[0] = 361
+        await settle()
+        assert "360 s" in r.state()["last_errors"][0]["reason"]
+        now2 = [0.0]
+        r2, spawn2 = make(tmp_path / "b", threads=1, now=lambda: now2[0])
+        r2.submit(A, META, pieces(10))                                  # 6 × 10 s × 3 = 180 s < 300 s
+        await settle()
+        now2[0] = 301
+        await settle()
+        assert "300 s" in r2.state()["last_errors"][0]["reason"]
+    asyncio.run(run())

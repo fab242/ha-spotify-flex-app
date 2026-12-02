@@ -23,3 +23,6 @@ configuration:
   sync_offset_ms:
     name: Audio/display offset (ms)
     description: Fine adjustment if lyrics and sound are audibly apart. Positive = display later, negative = earlier (-2000 to 2000). Takes effect immediately without a restart.
+  soloist_verbose:
+    name: Verbose Soloist log
+    description: Troubleshooting only. Soloist then writes detailed messages to the app log (may contain account identifiers). Takes effect after restarting the app; switch it off again afterwards.

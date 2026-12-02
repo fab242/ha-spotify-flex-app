@@ -80,4 +80,10 @@ def test_service_chain_and_registration():
 
 def test_avahi_filter_drops_legacy_unicast_flood():
     run = (ROOT / "spotify_flex/rootfs/etc/s6-overlay/s6-rc.d/svc-avahi/run").read_text()
-    assert "not fitting in legacy unicast packet" in run
+    # Avahi schneidet lange Zeilen ab ("... not fitting in lega"), daher das kurze Muster.
+    assert "not fitting in l" in run and "not fitting in legacy unicast packet" not in run
+
+
+def test_soloist_verbose_option_in_schema():
+    cfg = json.loads((ROOT / "spotify_flex/config.yaml").read_text())
+    assert cfg["options"]["soloist_verbose"] is False and cfg["schema"]["soloist_verbose"] == "bool?"

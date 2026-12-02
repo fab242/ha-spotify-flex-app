@@ -23,3 +23,6 @@ configuration:
   sync_offset_ms:
     name: Versatz Ton und Anzeige (ms)
     description: Feinregler, wenn Liedtext und Ton hörbar auseinanderliegen. Positiv = Anzeige später, negativ = früher (-2000 bis 2000). Wirkt sofort ohne Neustart.
+  soloist_verbose:
+    name: Ausführliches Soloist-Log
+    description: Nur zur Fehlersuche. Soloist schreibt dann ausführliche Meldungen ins App-Log (kann Konto-Kennungen enthalten). Wirkt nach einem Neustart der App; danach wieder ausschalten.

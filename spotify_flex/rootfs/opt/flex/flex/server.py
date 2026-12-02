@@ -25,7 +25,9 @@ from .speakercfg import SpeakerConfig
 from .eq import Equalizer, EqError
 from .announce import Announcer, MediaPrep
 from .clock import Clock
-from .lyricsync import AlignerClient, Lyrics, LyricSync, PlaylistIndex
+from .analysis.runner import AnalysisRunner
+from .analysis.store import Store
+from .lyricsync import Lyrics, LyricSync, PlaylistIndex
 from .receiver import MetaPipe, OwnTone
 from .soloist import SOLOIST_BASE, SoloistManager
 from .soloist_client import SoloistClient
@@ -111,11 +113,12 @@ class App:
                                       lambda: str(self.options.get("device_name") or "Home Flex"))
         self.soloist = SoloistManager(SOLOIST_BASE, playing=self.is_playing,
                                       notify=lambda title, msg: hassbridge.notify(self.session, title, msg))
-        url = str(self.options.get("lyrics_aligner_url") or "").strip()
+        self.analysis = (AnalysisRunner(Store(), threads=self.options.get("analysis_threads", 3))
+                         if self.options.get("lyrics_analysis", True) is not False else None)
         self.lyricsync = LyricSync(self.session, Lyrics(self.session, VERSION,
                                                          self.options.get("lyrics_extra_sources", True) is not False,
                                                          custom_dir="/data/lyrics_custom"),
-                                   AlignerClient(self.session, url, str(self.options.get("lyrics_aligner_token") or "")) if url else None,
+                                   self.analysis,
                                    lambda: (self.status, self.status_at), no_lyrics_file="/data/lyrics_none_v2.json",
                                    latency=self.latency_ms, clock=self.clock,
                                    dynamics_notify=lambda data: self.broadcast({"type": "dynamics", "data": data}),
@@ -168,6 +171,8 @@ class App:
         self.stop.set()
         if getattr(self, "lyricsync", None):
             await self.lyricsync.stop()
+        if getattr(self, "analysis", None):
+            await self.analysis.stop()           # laufende Analyse beenden, Wartendes verwerfen
         for t in self.tasks:
             t.cancel()
         for ws in list(self.sockets):

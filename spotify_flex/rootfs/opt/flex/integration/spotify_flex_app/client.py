@@ -51,14 +51,23 @@ class FlexClient:
     async def state(self) -> dict:
         return await self.request("GET", "/api/state")
 
-    async def events(self, on_message: Callable[[dict], Awaitable[None]], stop: asyncio.Event) -> None:
-        """Follow the app's WebSocket; reconnect with backoff until stopped."""
+    async def set_dynamics(self, on: bool) -> Any:
+        """Live-Dynamik der App ein-/ausschalten (sie sendet sie nur, solange jemand sie will)."""
+        return await self.request("POST", "/api/dynamics", {"on": bool(on)})
+
+    async def events(self, on_message: Callable[[dict], Awaitable[None]], stop: asyncio.Event,
+                     on_connect: Callable[[], Awaitable[None]] | None = None) -> None:
+        """Follow the app's WebSocket; reconnect with backoff until stopped.
+
+        on_connect runs after each (re)connect, e.g. to re-send wishes the app forgot after a restart."""
         delay = 2
         while not stop.is_set():
             try:
                 async with self._s.ws_connect(self._base.replace("http", "ws") + "/ws",
                                               params={"token": self._token}, heartbeat=30) as ws:
                     delay = 2
+                    if on_connect is not None:
+                        await on_connect()
                     async for msg in ws:
                         if msg.type == aiohttp.WSMsgType.TEXT:
                             try:

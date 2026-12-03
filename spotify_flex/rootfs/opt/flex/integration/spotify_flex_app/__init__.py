@@ -1,6 +1,10 @@
 """Spotify Flex Player: Home Assistant entities for the Spotify Flex app."""
 from __future__ import annotations
 
+from pathlib import Path
+
+from homeassistant.components import frontend
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
@@ -9,17 +13,24 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from .client import FlexClient
-from .const import CONF_TOKEN, DOMAIN
+from .const import CONF_TOKEN, DOMAIN, VERSION
 from .coordinator import FlexCoordinator
 from .services import async_setup_services
+from .ws import async_setup_ws
 
 PLATFORMS = [Platform.MEDIA_PLAYER, Platform.SELECT]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the services (the player card is a separate HACS package: fab242/spotify-flex-flow-card)."""
+    """Register the services and the WebSocket commands for the player card (anchor subscription, ping)."""
     async_setup_services(hass)
+    async_setup_ws(hass)
+    # B3.2: mitgelieferte Karte (www/, ES-Module ohne Build) unter einem versionierten Pfad bereitstellen
+    # und als Frontend-Modul laden lassen; der Versionspfad sorgt nach Updates für frischen Browser-Cache.
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(f"/spotify_flex_app/card/{VERSION}", str(Path(__file__).parent / "www"), True)])
+    frontend.add_extra_js_url(hass, f"/spotify_flex_app/card/{VERSION}/spotify-flex-flow-card.js")
     return True
 
 

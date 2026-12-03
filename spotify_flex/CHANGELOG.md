@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0-b4
+
+- Player-Kachel jetzt in der Integration enthalten (Kachel 3.0.0): Home Assistant lädt sie automatisch, eine Dashboard-Ressource ist nicht mehr nötig. Der Kartenname `spotify-flex-flow-card` bleibt.
+- Liedtext, Punkt und Fortschrittsbalken laufen nach der Uhr der App (Anker über den HA-WebSocket, Uhrabgleich per Ping) statt nach geschätzten Zustellzeiten. Ohne Abo bleibt die bisherige Position aus dem Player.
+- Ein Feinregler: nur noch die App-Option `sync_offset_ms`. `lyrics_offset`, `karaoke_delay_ms` und die ±-Knöpfe der Kachel entfallen; alte Einstellungen laden ohne Fehler.
+- Live-Dynamik nur noch auf Anfrage über das WebSocket-Abo `spotify_flex_app/subscribe` mit `dynamics: true`; die `dynamics_*`-Attribute am Player entfallen, `beat_*` bleibt.
+- Nach dem Update Home Assistant einmal neu starten.
+
 ## 2.0.0-b3
 
 - Diagnose: Das Analyseergebnis nennt die nicht gehörten Abschnitte eines Titels (`gaps_ms`); je Titel wird gezählt, wie viel Audio aus welchem Grund nicht mitgeschnitten wurde und ab welcher Stelle die Aufnahme beginnt (`dropped_ms`, `first_recorded_ms`, dazu eine Zeile im Protokoll).

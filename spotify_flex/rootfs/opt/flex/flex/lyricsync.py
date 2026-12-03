@@ -63,6 +63,12 @@ WTS = re.compile(r"<(\d+):(\d+(?:[.,]\d+)?)>")
 RESET_BLOCK = 500   # Titel je AnalysisRunner.reset
 SPOTIFY_TRACK = re.compile(r"^spotify:track:([A-Za-z0-9]{8,40})$")
 SEEK_JUMP_MS = 1500
+# Gründe, aus denen abgezweigtes Audio nicht mitgeschnitten wird (nur zur Fehlersuche gezählt)
+DROP_REASONS = ("stale_block", "no_position", "unstable_flush", "seek_flush", "before_start", "max_bytes")
+
+
+def _pcm_ms(nbytes: int) -> float:
+    return nbytes / FRAME_BYTES * 1000 / RATE
 
 
 def parse_lrc(raw: str | None) -> list[dict]:
@@ -461,6 +467,16 @@ class TrackFeed:
         self.tap_age_ms = 0.0
         self.mapping_revision = 0                      # FXT3-Zeitbasis, 0 = altes FXT2
         self.uri = f"spotify:track:{track_id}"
+        # Fehlersuche: verworfenes Audio (ms) je Grund und Titelposition des ersten mitgeschnittenen Audios
+        self.dropped_ms: dict[str, float] = dict.fromkeys(DROP_REASONS, 0.0)
+        self.first_recorded_ms: int | None = None
+
+    def drop(self, reason: str, nbytes: int) -> None:
+        if nbytes > 0:
+            self.dropped_ms[reason] += _pcm_ms(nbytes)
+
+    def drop_summary(self) -> dict[str, int]:
+        return {k: int(round(v)) for k, v in self.dropped_ms.items()}
 
     @property
     def active(self) -> bool:
@@ -655,6 +671,10 @@ class LyricSync:
         pieces, feed.pieces, feed.piece_bytes = feed.pieces, [], 0
         feed.state = "sent"
         heard = sum(len(p) for _, p in pieces) / (RATE * FRAME_BYTES)
+        self._note_drops(feed)
+        dropped = ", ".join(f"{k} {v} ms" for k, v in feed.drop_summary().items() if v) or "nichts"
+        _LOGGER.info("Mitschnitt %s: %.0f s, erstes Audio bei %s ms, verworfen: %s", feed.track_id, heard,
+                     feed.first_recorded_ms, dropped)
         if heard < MIN_ANALYZE_SECONDS or self.analysis is None:
             feed.state = "off"
             return
@@ -671,9 +691,12 @@ class LyricSync:
         if feed.state not in ("pending", "record"):
             return
         if feed.piece_bytes + len(data) > MAX_RECORD_BYTES:
+            feed.drop("max_bytes", len(data))
             return
         feed.pieces.append((pos_ms, data))
         feed.piece_bytes += len(data)
+        if feed.first_recorded_ms is None:
+            feed.first_recorded_ms = pos_ms
         if (feed.state == "record" and feed.duration_ms
                 and pos_ms + len(data) * 1000 / (RATE * FRAME_BYTES) >= feed.duration_ms - END_MARGIN_MS):
             self._submit(feed)                          # Titel zu Ende gehört – nicht auf den nächsten warten
@@ -748,10 +771,15 @@ class LyricSync:
         """
         self.tap_messages += 1
         if captured_ns is not None and captured_ns <= self._time_discontinuity_ns:
+            if self.feed is not None:
+                self.feed.drop("stale_block", len(pcm))
             return  # alter Block vor Seek/Titelwechsel; nicht dem aktuellen Abschnitt zuordnen
         uri, pos_now = self._now_position(captured_ns)
         m = SPOTIFY_TRACK.match(uri or "")
         if not m or pos_now is None:
+            # ohne Position verworfen: dem laufenden Titel zurechnen, solange kein anderer gemeldet ist
+            if pos_now is None and self.feed is not None and (not m or m.group(1) == self.feed.track_id):
+                self.feed.drop("no_position", len(pcm))
             return
         track_id = m.group(1)
         if self.feed is None or self.feed.track_id != track_id:
@@ -765,7 +793,7 @@ class LyricSync:
         diff = pos_now + ahead_ms - end_ms
         feed.ahead_ms = ahead_ms
         if feed.diffs and abs(diff - statistics.median(feed.diffs)) > SEEK_JUMP_MS:
-            self._flush(feed)                           # gespult: neuer Abschnitt
+            self._flush(feed, "seek_flush")             # gespult: neuer Abschnitt
             feed.tail_pcm = b""
             feed.diffs.clear()
         if feed.next_frame is not None and index != feed.next_frame:
@@ -805,13 +833,26 @@ class LyricSync:
             "tap_age_ms": round(statistics.median(d[3] for d in feed.diag)),
             "mapping_revision": feed.mapping_revision,
             "samples": len(feed.diag), "at": int(time.time()),
+            "dropped_ms": feed.drop_summary(), "first_recorded_ms": feed.first_recorded_ms,
         }
         self.diag.move_to_end(feed.track_id)
         while len(self.diag) > 30:
             self.diag.popitem(last=False)
 
-    def _flush(self, feed: TrackFeed) -> None:
+    def _note_drops(self, feed: TrackFeed) -> None:
+        """Verworfenes Audio und ersten Mitschnitt in den Diagnose-Eintrag des Titels übernehmen."""
+        entry = self.diag.get(feed.track_id)
+        if entry is None:
+            entry = self.diag[feed.track_id] = {}
+            while len(self.diag) > 30:
+                self.diag.popitem(last=False)
+        entry["dropped_ms"] = feed.drop_summary()
+        entry["first_recorded_ms"] = feed.first_recorded_ms
+
+    def _flush(self, feed: TrackFeed, reason: str = "unstable_flush") -> None:
+        """``reason``: unter welchem Grund verworfenes Audio gezählt wird (Spulsprung: ``seek_flush``)."""
         if not feed.buf or feed.buf_pos is None or len(feed.diffs) < 20:
+            feed.drop(reason, len(feed.buf))   # Zuordnung noch nicht stabil: Puffer verworfen
             feed.buf.clear()
             feed.buf_pos = None
             feed.tail_pcm = b""
@@ -825,10 +866,12 @@ class LyricSync:
         feed.buf.clear()
         feed.buf_pos = None
         if pos_ms < -500:
+            feed.drop("before_start", len(data) - len(tail))   # Überlappung zählte schon beim vorigen Stück
             feed.tail_pcm = b""
             return
         if pos_ms < 0:
             trim = min(len(data) // FRAME_BYTES, int(round(-pos_ms * RATE / 1000)))
+            feed.drop("before_start", trim * FRAME_BYTES - len(tail))
             data = data[trim * FRAME_BYTES:]
             pos_ms = 0
         if not data:

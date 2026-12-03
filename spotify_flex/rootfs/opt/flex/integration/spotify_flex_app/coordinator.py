@@ -82,9 +82,10 @@ class FlexCoordinator(DataUpdateCoordinator[dict]):
             self.async_set_updated_data(dict(self.data, player=payload))
         elif kind == "anchor" and isinstance(payload, dict):
             self.anchor = dict(payload)
+            # Abonnenten: Karten (ws.py) und die Player selbst – diese schreiben ihren Zustand nur,
+            # wenn der Anker die Position wirklich ändert (media_player._on_anchor)
             for cb in list(self._anchor_subs):
                 cb(self.anchor)
-            self.async_update_listeners()          # media_position kommt aus dem Anker
         elif kind == "dynamics" and isinstance(payload, dict):
             # nur an Abonnenten, die Dynamik wollen; nicht als Zustandsattribut
             for cb in list(self._dynamics_subs):

@@ -635,6 +635,47 @@ async def test_paused_anchor_does_not_advance(hass: HomeAssistant, fake: FakeApp
     assert st.state == "paused" and st.attributes["media_position"] == 42
 
 
+async def test_periodic_anchor_keeps_position_stamp(hass: HomeAssistant, fake: FakeApp) -> None:
+    """Ein Anker, der die laufende Position nur bestätigt, stempelt nicht neu und schreibt keinen Zustand;
+    Sprung (Seek) und Pause schon."""
+    await _setup_via_discovery(hass)
+    coordinator, eid = _coord(hass), "media_player.spotify_flex_player"
+    t = int(time.time() * 1000) - 2000
+    await coordinator._on_message({"type": "anchor", "data": _anchor(7, heard_ms=30000, wall_ms=t)})
+    await hass.async_block_till_done()
+    stamp = hass.states.get(eid).attributes["media_position_updated_at"]
+    events = []
+    unsub = hass.bus.async_listen("state_changed", lambda e: events.append(e) if e.data["entity_id"] == eid else None)
+
+    # periodischer Anker 2 s später, gleiche Bahn (+40 ms Abweichung, unter 250 ms)
+    t2 = t + 2000
+    await coordinator._on_message({"type": "anchor", "data": _anchor(8, heard_ms=32040, wall_ms=t2)})
+    await hass.async_block_till_done()
+    st = hass.states.get(eid)
+    assert st.attributes["media_position_updated_at"] == stamp
+    assert st.attributes["media_position"] == 30
+    assert events == []
+
+    # Seek: neuer Stempel, neue Position
+    await coordinator._on_message({"type": "anchor", "data": _anchor(9, heard_ms=90000, wall_ms=t2 + 100)})
+    await hass.async_block_till_done()
+    st = hass.states.get(eid)
+    assert st.attributes["media_position"] == 90
+    assert st.attributes["media_position_updated_at"] != stamp
+    assert len(events) == 1
+    stamp = st.attributes["media_position_updated_at"]
+
+    # Pause an derselben Stelle: neuer Stempel (Position steht jetzt)
+    await coordinator._on_message({"type": "anchor", "data": _anchor(10, heard_ms=90200, wall_ms=t2 + 300,
+                                                                     playing=False)})
+    await hass.async_block_till_done()
+    st = hass.states.get(eid)
+    assert st.attributes["media_position"] == 90.2
+    assert st.attributes["media_position_updated_at"] != stamp
+    assert len(events) == 2
+    unsub()
+
+
 async def test_anchor_without_position_falls_back_to_status(hass: HomeAssistant, fake: FakeApp) -> None:
     at = int(time.time() * 1000) - 1000
     fake.state["player"]["track"].update(position_ms=12000, position_at=at)

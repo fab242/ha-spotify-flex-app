@@ -467,6 +467,7 @@ class SpotifyFlexFlowCard extends HTMLElement {
     }
     this._lyricTick();
     this._syncWatch();
+    this._sync?.check();     // kein Anker seit ~15 s (App/Integration/HA neu gestartet): neu abonnieren
   }
 
   /* ------------------------------------- Hintergrund: weichgezeichnetes Cover (wie HOMEii) */

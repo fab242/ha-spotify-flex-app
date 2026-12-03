@@ -8,6 +8,12 @@
 const PING = "spotify_flex_app/ping";
 const SUBSCRIBE = "spotify_flex_app/subscribe";
 const KEEP_SAMPLES = 5;   // jüngste Proben: begrenzt das Weglaufen der lokalen Uhr gegen die Server-Uhr
+// Die App schickt spätestens alle 5 s einen Anker (PERIODIC_ANCHOR_S, auch pausiert). Bleiben sie länger
+// aus, hängt das Abo (Integration neu geladen, HA neu gestartet): neu abonnieren – begrenzt.
+export const STALE_MS = 15000;          // so lange ohne Anker → refresh()
+export const STALE_BACKOFF_MS = 60000;  // nach STALE_MAX_TRIES erfolglosen refresh() höchstens einer je Minute
+export const STALE_MAX_TRIES = 3;
+const RESTART_WALL_MS = 1000;           // gleicher Titel, seq nicht höher, aber wall_ms so viel neuer: App neu gestartet
 
 /** Lokale Uhr in ms: monoton (performance.now), auf Wanduhr-Basis (timeOrigin) – nie Date.now() für Abstände. */
 export const localNow = () => performance.timeOrigin + performance.now();
@@ -49,6 +55,9 @@ export class AnchorSync {
     this.skew = null;
     this.available = null;    // null = unbekannt, true = Abo läuft, false = nicht verfügbar (Rückfall)
     this._samples = [];
+    this._lastAnchorAt = null; // lokale Zeit des letzten übernommenen Ankers (oder des Abo-Starts)
+    this._lastRefreshAt = null;
+    this._staleRefreshes = 0;  // refresh() in Folge ohne danach eingetroffenen Anker
   }
 
   get _conn() { return this.hass?.connection; }
@@ -82,6 +91,22 @@ export class AnchorSync {
     this._unsubscribe();
     this.anchor = null;
     this._subscribe(this._gen);
+  }
+
+  /** Wächter gegen ein hängendes Abo, vom 250-ms-Takt der Karte aufgerufen. Kam bei laufendem Abo
+   *  STALE_MS lang kein Anker, refresh() – unabhängig von Titel und Wiedergabezustand. Danach erst
+   *  wieder nach STALE_MS; nach STALE_MAX_TRIES Versuchen ohne Anker höchstens alle STALE_BACKOFF_MS.
+   *  Gibt true zurück, wenn neu abonniert wurde. */
+  check(nowLocalMs = this._now()) {
+    if (!this._running || this.available !== true || !this._sub) return false;
+    const since = Math.max(this._lastAnchorAt ?? -Infinity, this._lastRefreshAt ?? -Infinity);
+    if (!Number.isFinite(since)) { this._lastAnchorAt = nowLocalMs; return false; }
+    const wait = this._staleRefreshes >= STALE_MAX_TRIES ? STALE_BACKOFF_MS : STALE_MS;
+    if (nowLocalMs - since < wait) return false;
+    this._lastRefreshAt = nowLocalMs;
+    this._staleRefreshes += 1;
+    this.refresh();
+    return true;
   }
 
   /** 60-s-Takt: Uhr nachmessen; ist das Abo fehlgeschlagen (z. B. not_loaded beim Start der
@@ -123,15 +148,31 @@ export class AnchorSync {
     const token = {};
     this._sub = token;
     let p;
-    try { p = Promise.resolve(this._conn.subscribeMessage((ev) => { if (this._sub === token) this._onEvent(ev); }, { type: SUBSCRIBE })); }
+    // Das erste Ereignis eines Abos ist der zuletzt bekannte Anker der Integration (Wiederholung):
+    // er wird übernommen, zählt aber nicht als Lebenszeichen der App.
+    const onEv = (ev) => {
+      if (this._sub !== token) return;
+      const replay = !token.seen;
+      token.seen = true;
+      this._onEvent(ev, replay);
+    };
+    try { p = Promise.resolve(this._conn.subscribeMessage(onEv, { type: SUBSCRIBE })); }
     catch (err) { p = Promise.reject(err); }
     p.then((unsub) => {
-      if (this._sub === token && this._gen === gen) { token.unsub = unsub; this.available = true; }
+      if (this._sub === token && this._gen === gen) {
+        token.unsub = unsub; this.available = true;
+        if (this._lastAnchorAt === null) this._lastAnchorAt = this._now();   // Frist ab Abo-Beginn
+      }
       else if (typeof unsub === "function") unsub();     // inzwischen gestoppt/erneuert: gleich wieder abmelden
     }, (err) => {
       console.debug("spotify-flex: Anker-Abo fehlgeschlagen", err);
       if (this._sub === token) { this._sub = null; this.available = false; }
     });
+  }
+
+  _alive() {
+    this._lastAnchorAt = this._now();
+    this._staleRefreshes = 0;
   }
 
   _unsubscribe() {
@@ -140,13 +181,17 @@ export class AnchorSync {
     if (token?.unsub) { try { token.unsub(); } catch (_) { /* Verbindung schon weg */ } }
   }
 
-  _onEvent(ev) {
+  _onEvent(ev, replay = false) {
     if (!ev || !("anchor" in ev)) return;              // z. B. dynamics-Ereignisse
     const a = ev.anchor;
-    if (!a) { this.anchor = null; return; }
+    if (!a) { this.anchor = null; if (!replay) this._alive(); return; }   // App lebt, nur ohne Titel
     const cur = this.anchor;
-    if (cur && a.track_uri === cur.track_uri && !(a.seq > cur.seq)) return;   // alter oder doppelter Anker
+    // alter oder doppelter Anker – außer wall_ms ist deutlich neuer: dann begann seq nach einem
+    // Neustart der App wieder bei 1, und der neue Anker gilt trotz niedrigerer seq.
+    if (cur && a.track_uri === cur.track_uri && !(a.seq > cur.seq)
+      && !(a.wall_ms - cur.wall_ms > RESTART_WALL_MS)) return;
     this.anchor = a;
+    if (!replay) this._alive();
     for (const cb of this._listeners) { try { cb(a); } catch (_) { /* Zuhörer-Fehler nicht weitergeben */ } }
   }
 }

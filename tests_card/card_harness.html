@@ -164,6 +164,15 @@
       window.__lastAnchor = anchor;
       window.__subs.filter((s) => s.active).forEach((s) => s.cb({ anchor, track_uri: anchor.track_uri }));
     };
+    // Wie die App (PERIODIC_ANCHOR_S): spätestens alle 5 s ein neuer Anker mit höherer seq, Position
+    // gleich weitergerechnet – sonst hält der Abo-Wächter der Karte das Abo für tot. ?noperiodic=1 = aus.
+    if (!params.has("noperiodic")) setInterval(() => {
+      const last = window.__lastAnchor;
+      if (!last || !window.__subs.some((s) => s.active)) return;
+      const now = Date.now();
+      const heard = last.heard_ms == null ? last.heard_ms : last.heard_ms + (last.playing ? now - last.wall_ms : 0);
+      window.__emitAnchor({ heard_ms: heard, wall_ms: now, seq: (last.seq || 0) + 1 });
+    }, 5000);
     hass.connection = {
       sendMessagePromise: async (msg) => {
         if (msg.type === "spotify_flex_app/ping") { window.__pings += 1; return { server_ms: Date.now() }; }

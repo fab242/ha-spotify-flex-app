@@ -257,3 +257,95 @@ test("refresh() drops the old anchor: after an app restart seq 1 for the same tr
   assert.equal(sync.anchor.seq, 1);
   sync.stop();
 });
+
+/* ---------------------------------------------------------------- Abschluss-Fix: hängender Anker */
+
+test("seq reset, same track, newer wall_ms is accepted", async () => {
+  const hass = fakeHass();
+  const { sync } = makeSync(hass);
+  sync.start();
+  await flush(); await flush();                       // Uhrabweichung 1000
+  const T = "spotify:track:A";
+  hass.connection.emit({ anchor: anchor(700, T, { playing: true, heard_ms: 30000, wall_ms: 100000 }), track_uri: T });
+  assert.equal(sync.anchor.seq, 700);
+  // App neu gestartet: seq beginnt bei 1, Anker pausiert bei 65000, wall_ms deutlich neuer
+  hass.connection.emit({ anchor: anchor(1, T, { playing: false, heard_ms: 65000, wall_ms: 140000 }), track_uri: T });
+  assert.equal(sync.anchor.seq, 1);
+  assert.equal(sync.position(150000, T), 65000);
+  // niedrigere seq mit kaum neuerer wall_ms bleibt ein alter/doppelter Anker
+  hass.connection.emit({ anchor: anchor(1, T, { playing: true, heard_ms: 1, wall_ms: 140500 }), track_uri: T });
+  assert.equal(sync.anchor.heard_ms, 65000);
+  sync.stop();
+});
+
+test("no anchor for 15 s triggers one refresh", async () => {
+  const hass = fakeHass();
+  const conn = hass.connection;
+  const { sync } = makeSync(hass);
+  sync.start();
+  await flush(); await flush();
+  conn.emit({ anchor: anchor(1), track_uri: "spotify:track:A" });   // Wiederholung beim Abo-Beginn
+  conn.clock = 1000;
+  conn.emit({ anchor: anchor(2), track_uri: "spotify:track:A" });   // echter neuer Anker
+  for (conn.clock = 1000; conn.clock < 15900; conn.clock += 250) assert.equal(sync.check(), false);
+  conn.clock = 16000;
+  assert.equal(sync.check(), true);
+  assert.equal(conn.unsubbed, 1);
+  assert.equal(sync.anchor, null);
+  await flush();
+  assert.equal(conn.subs.filter((s) => s.active).length, 1);
+  // gleich danach kein zweiter Versuch
+  for (conn.clock = 16250; conn.clock < 30900; conn.clock += 250) assert.equal(sync.check(), false);
+  assert.equal(conn.unsubbed, 1);
+  // ein neuer Anker setzt die Frist zurück (das erste Ereignis des neuen Abos ist die Wiederholung)
+  conn.emit({ anchor: anchor(1), track_uri: "spotify:track:A" });
+  conn.emit({ anchor: anchor(2), track_uri: "spotify:track:A" });
+  conn.clock = 45000;
+  assert.equal(sync.check(), false);
+  assert.equal(conn.unsubbed, 1);
+  sync.stop();
+});
+
+test("refresh backoff is bounded", async () => {
+  const hass = fakeHass();
+  const conn = hass.connection;
+  const { sync } = makeSync(hass);
+  sync.start();
+  await flush(); await flush();                       // Frist ab Abo-Beginn (clock 0)
+  const at = [];
+  for (conn.clock = 0; conn.clock <= 300000; conn.clock += 250) {
+    if (sync.check()) at.push(conn.clock);
+    await flush();
+  }
+  // 3 Versuche im 15-s-Abstand, danach höchstens einer je 60 s
+  assert.deepEqual(at.slice(0, 3), [15000, 30000, 45000]);
+  for (let i = 3; i < at.length; i++) assert.ok(at[i] - at[i - 1] >= 60000, `${at[i]} - ${at[i - 1]}`);
+  assert.ok(at.length <= 3 + Math.ceil((300000 - 45000) / 60000));
+  // ein Anker beendet den Rückzug: danach wieder 15 s
+  conn.emit({ anchor: anchor(1), track_uri: "spotify:track:A" });   // Wiederholung des neuen Abos
+  conn.emit({ anchor: anchor(2), track_uri: "spotify:track:A" });
+  const t0 = conn.clock;
+  conn.clock = t0 + 14750;
+  assert.equal(sync.check(), false);
+  conn.clock = t0 + 15000;
+  assert.equal(sync.check(), true);
+  sync.stop();
+});
+
+test("the replayed anchor of a new subscription does not count as a sign of life", async () => {
+  const hass = fakeHass();
+  const conn = hass.connection, realSub = conn.subscribeMessage;
+  conn.subscribeMessage = (cb, msg) => {             // wie ws.py: sofort der zuletzt bekannte Anker
+    const p = realSub(cb, msg);
+    cb({ anchor: anchor(4), track_uri: "spotify:track:A" });
+    return p;
+  };
+  const { sync } = makeSync(hass);
+  sync.start();
+  await flush(); await flush();
+  assert.equal(sync.anchor.seq, 4);                  // übernommen …
+  const at = [];
+  for (conn.clock = 0; conn.clock <= 200000; conn.clock += 250) { if (sync.check()) at.push(conn.clock); await flush(); }
+  assert.deepEqual(at.slice(0, 4), [15000, 30000, 45000, 105000]);   // … aber der Rückzug greift trotzdem
+  sync.stop();
+});

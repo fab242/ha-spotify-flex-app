@@ -88,6 +88,54 @@ def plan(stored: dict | None, meta: dict) -> dict | None:
     return meta
 
 
+COVER_TOLERANCE_MS = 100     # so große Lücken zwischen Stücken gelten noch als lückenlos
+OPEN_LINE_MAX_MS = 4000      # Fenster einer offenen Zeile: bis zur nächsten Zeile, höchstens so lang
+
+
+def covers_open_line(stored: dict, pieces: list[tuple[int, bytes]]) -> bool:
+    """Deckt der neue Mitschnitt das Fenster mindestens einer offenen Zeile des gespeicherten Ergebnisses
+    lückenlos ab? Nur dann lohnt eine neue Liedtext-Analyse desselben Titels.
+
+    Fenster je offener Zeile: [t, min(nächste Zeile, t + 4 s)] plus gespeicherter Versatz, begrenzt auf die
+    Titellänge. Zeilen ohne Zeit (Text ohne Zeitstempel) lassen sich nicht prüfen und zählen als abgedeckt."""
+    off = stored.get("offset_ms") or 0
+    duration = stored.get("duration_ms") or 0
+    lines = stored.get("lines") or []
+    spans = sorted((int(pos), int(pos) + len(pcm) / AUDIO_BYTES_PER_S * 1000) for pos, pcm in pieces if pcm)
+    merged: list[list[float]] = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1] + COVER_TOLERANCE_MS:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    for i, line in enumerate(lines):
+        if line.get("state") != "open":
+            continue
+        t = line.get("t")
+        if t is None:
+            return True
+        nxt = next((l.get("t") for l in lines[i + 1:] if l.get("t") is not None), None)
+        end = min(nxt, t + OPEN_LINE_MAX_MS) if nxt is not None else t + OPEN_LINE_MAX_MS
+        a, b = max(0, t + off), min(duration, end + off)
+        if b <= a:
+            continue                     # Fenster liegt außerhalb des Titels: kein Audio kann es abdecken
+        if any(lo <= a + COVER_TOLERANCE_MS and b - COVER_TOLERANCE_MS <= hi for lo, hi in merged):
+            return True
+    return False
+
+
+def _nothing_new(stored: dict | None, meta: dict, pieces: list[tuple[int, bytes]] | None) -> bool:
+    """Gespeichertes Ergebnis unvollständig, aber derselbe Titel (Text, Länge, Zeitbasis), kein neuer Versuch
+    fällig und der neue Mitschnitt deckt keine offene Zeile ab: eine neue Liedtext-Analyse brächte nichts."""
+    if not stored or stored.get("complete") or meta.get("beats_only"):
+        return False
+    return ([l.get("text") for l in stored.get("lines") or []] == [l.get("text") for l in meta.get("lines") or []]
+            and stored.get("duration_ms") == int(meta.get("duration_ms") or 0)
+            and int(stored.get("mapping_revision") or 0) == int(meta.get("mapping_revision") or 0)
+            and not _worth_retry(stored)
+            and not covers_open_line(stored, pieces or []))
+
+
 @dataclass(eq=False)
 class _Job:
     track_id: str
@@ -117,6 +165,7 @@ class AnalysisRunner:
         self.running: _Job | None = None
         self.waiting: _Job | None = None
         self.done = self.dropped = self.failed = 0
+        self.skipped = 0                                  # unveränderter Titel, Mitschnitt brachte nichts Neues
         self.last_errors: deque[dict] = deque(maxlen=MAX_ERRORS)   # neuester zuerst
         self.min_mem_available_mb: int | None = None
         self._task: asyncio.Task | None = None
@@ -168,10 +217,19 @@ class AnalysisRunner:
         _LOGGER.warning("Liedtext-Analyse: %s gescheitert: %s", job.track_id, reason)
 
     async def _run(self, job: _Job) -> None:
-        meta = plan(self.store.get(job.track_id), job.meta)
+        stored = self.store.get(job.track_id)
+        meta = plan(stored, job.meta)
         if meta is None:
             _LOGGER.info("Liedtext-Analyse: %s ist schon fertig", job.track_id)
             return
+        if _nothing_new(stored, meta, job.pieces):
+            if plan(stored, dict(meta, beats_only=True)) is None:      # Takt schon bekannt: nichts zu tun
+                self.skipped += 1
+                _LOGGER.info("Liedtext-Analyse: %s übersprungen (Aufnahme deckt keine offene Zeile ab)",
+                             job.track_id)
+                return
+            meta = dict(meta, beats_only=True)                         # nur der Takt fehlt noch
+            _LOGGER.info("Liedtext-Analyse: %s nur Takt (Aufnahme deckt keine offene Zeile ab)", job.track_id)
         if job.size > self.max_body_bytes:
             self._fail(job, f"Auftrag zu groß ({job.size // 2**20} MiB, höchstens "
                             f"{self.max_body_bytes // 2**20} MiB)")
@@ -366,5 +424,5 @@ class AnalysisRunner:
     def state(self) -> dict:
         return {"running": self.running.track_id if self.running else None,
                 "waiting": self.waiting.track_id if self.waiting else None,
-                "done": self.done, "dropped": self.dropped, "failed": self.failed,
+                "done": self.done, "dropped": self.dropped, "failed": self.failed, "skipped": self.skipped,
                 "last_errors": list(self.last_errors), "min_mem_available_mb": self.min_mem_available_mb}

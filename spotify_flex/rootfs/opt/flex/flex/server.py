@@ -459,7 +459,7 @@ async def analysis_payload(runner, lyricsync) -> dict:
     Dazu die Aufteilung des Arbeitsspeichers (Hauptprozess, anonym, Dateicache).
     Nur Titel-IDs und Zeitwerte, ohne Optionen oder Kontodaten."""
     state = runner.state() if runner is not None else {
-        "running": None, "waiting": None, "done": 0, "dropped": 0, "failed": 0,
+        "running": None, "waiting": None, "done": 0, "dropped": 0, "failed": 0, "skipped": 0,
         "last_errors": [], "min_mem_available_mb": None}
     state["last_errors"] = [{**e, "reason": str(e.get("reason") or "")[:200]} for e in state.get("last_errors") or []]
     diag = getattr(lyricsync, "diag", None) or {}

@@ -22,7 +22,7 @@ configuration:
     description: How many compute threads a single analysis job uses (1 to 4). Fewer threads spare the CPU, more speed up the analysis of one track.
   sync_offset_ms:
     name: Audio/display offset (ms)
-    description: Fine adjustment if lyrics and sound are audibly apart. Positive = display later, negative = earlier (-2000 to 2000). Takes effect immediately without a restart.
+    description: Fine adjustment if lyrics and sound are audibly apart. Positive = lyrics and dot earlier, negative = later (-2000 to 2000). Takes effect immediately without a restart.
   soloist_verbose:
     name: Verbose Soloist log
     description: Troubleshooting only. Soloist then writes detailed messages to the app log (may contain account identifiers). Takes effect after restarting the app; switch it off again afterwards.

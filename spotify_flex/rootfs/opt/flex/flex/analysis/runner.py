@@ -129,6 +129,8 @@ def _nothing_new(stored: dict | None, meta: dict, pieces: list[tuple[int, bytes]
     fällig und der neue Mitschnitt deckt keine offene Zeile ab: eine neue Liedtext-Analyse brächte nichts."""
     if not stored or stored.get("complete") or meta.get("beats_only"):
         return False
+    if not any(l.get("state") == "open" for l in stored.get("lines") or []):
+        return False        # unvollständig ohne offene Zeile (z. B. Gegenprobe offen): ein neuer Lauf kann es klären
     return ([l.get("text") for l in stored.get("lines") or []] == [l.get("text") for l in meta.get("lines") or []]
             and stored.get("duration_ms") == int(meta.get("duration_ms") or 0)
             and int(stored.get("mapping_revision") or 0) == int(meta.get("mapping_revision") or 0)

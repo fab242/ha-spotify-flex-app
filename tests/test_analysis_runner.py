@@ -665,6 +665,10 @@ def test_covers_open_line_applies_stored_offset():
 
 def test_covers_open_line_without_open_lines_and_at_track_end():
     assert not R.covers_open_line(partial(open_idx=()), [span(0, 200000)])
+    # unvollständig, aber ohne offene Zeile (z. B. Gegenprobe offen): nicht überspringen
+    none_open = partial(open_idx=(), pending_check=True)
+    assert not R._nothing_new(none_open, {"lines": LINES3, "duration_ms": 200000, "mapping_revision": 1},
+                              [span(0, 200000)])
     last = partial(open_idx=(2,), duration_ms=9000)          # Fenster 7,0 … 11,0 s, begrenzt auf 9,0 s
     assert R.covers_open_line(last, [span(6500, 9000)])
     untimed = partial()

@@ -674,7 +674,7 @@ class LyricSync:
         self._note_drops(feed)
         dropped = ", ".join(f"{k} {v} ms" for k, v in feed.drop_summary().items() if v) or "nichts"
         _LOGGER.info("Mitschnitt %s: %.0f s, erstes Audio bei %s ms, verworfen: %s", feed.track_id, heard,
-                     feed.first_recorded_ms, dropped)
+                     "–" if feed.first_recorded_ms is None else feed.first_recorded_ms, dropped)
         if heard < MIN_ANALYZE_SECONDS or self.analysis is None:
             feed.state = "off"
             return

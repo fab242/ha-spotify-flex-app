@@ -815,3 +815,48 @@ def test_analyze_track_empties_the_callers_piece_list():
     rec = S.analyze_track(dict(META), pieces, EmitAligner())
     assert rec["aligned"] == 5
     assert pieces == []                  # Stereo-Audio gehört nach dem Einlesen nur noch der Sitzung
+
+
+# ---------------------------------------------------------------- Lücken der Aufnahme (2.0.0-b3)
+def test_result_reports_merged_gaps_within_duration():
+    s = S.Session.create("TGaps12345", 20000, [{"t": 1000, "text": "Hallo Welt"}])
+    audio = np.zeros((int(20 * SR_IN), 2), dtype=np.int16)
+    feed(s, audio, 0.5)                          # 0 … 0,5 s
+    feed(s, audio, 12.0, chunk_s=1.0, start_s=3.0)   # 3 … 12 s in Stücken: zusammenhängend
+    feed(s, audio, 20.0, start_s=15.0)           # 15 … 20 s
+    res = s.result()
+    assert res["gaps_ms"] == [[500, 3000], [12000, 15000]]
+    assert res["covered_ms"] == 500
+    full = S.Session.create("TGaps12345", 20000, [{"t": 1000, "text": "Hallo Welt"}])
+    feed(full, audio, 20.0)
+    assert full.result()["gaps_ms"] == []
+    empty = S.Session.create("TGaps12345", 20000, [{"t": 1000, "text": "Hallo Welt"}])
+    assert empty.result()["gaps_ms"] == [[0, 20000]]
+
+
+def test_analyze_track_records_gaps_also_for_beats_only():
+    pieces = [p for p in pieces_of(drum_song(110)) if not 7000 <= p[0] < 21000]   # 7 … 21 s fehlen
+    rec = S.analyze_track({"track_id": "TBeatsGap1", "duration_ms": 60000, "lines": [], "beats_only": True},
+                          pieces, BurstAligner())
+    assert rec["beats_only"] and rec["gaps_ms"] == [[7000, 21000]]
+    lyr = S.analyze_track(dict(META), [p for p in pieces_of(song()) if p[0] != 0], BurstAligner())
+    assert lyr["gaps_ms"] == [[0, 7000]]
+
+
+def test_merge_keeps_the_newest_gaps_and_public_result_shows_them():
+    old = S.analyze_track(dict(META), pieces_of(song()), BurstAligner())
+    assert old["gaps_ms"] == []
+    new = S.analyze_track(dict(META), [p for p in pieces_of(song()) if p[0] != 0], BurstAligner())
+    assert merge(old, new)["gaps_ms"] == [[0, 7000]]
+    assert ST.merge_record(old, new)["gaps_ms"] == [[0, 7000]]
+    # andere Aufnahme, unvollständig: alter Liedtext bleibt, die Lücken sind trotzdem die neuesten
+    newer_rev = dict(new, mapping_revision=2, complete=False)
+    kept = ST.merge_record(old, newer_rev)
+    assert kept["lines"] == old["lines"] and kept["gaps_ms"] == [[0, 7000]]
+    # reines Takt-Ergebnis: Liedtext bleibt, Lücken kommen aus dem Takt-Mitschnitt
+    beats = S.analyze_track({"track_id": "TAnalyze12", "duration_ms": 60000, "lines": [], "beats_only": True,
+                             "mapping_revision": 1}, [p for p in pieces_of(drum_song(96)) if p[0] != 14000],
+                            BurstAligner())
+    out = ST.merge_record(old, beats)
+    assert out["lines"] == old["lines"] and out["gaps_ms"] == [[14000, 21000]]
+    assert public_track_result(out)["gaps_ms"] == [[14000, 21000]]

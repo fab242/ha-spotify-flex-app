@@ -168,6 +168,9 @@ def merge_record(old: dict | None, new: dict) -> dict:
                               new.get("duration_ms"), int(new.get("mapping_revision") or 0))
     out = dict(old) if new.get("beats_only") else dict(merge(old, new))
     out["beats"] = beats
+    # Lücken stammen immer aus der neuesten Aufnahme – auch wenn ``merge`` den alten Liedtext behält
+    if "gaps_ms" in new:
+        out["gaps_ms"] = new["gaps_ms"]
     return out
 
 

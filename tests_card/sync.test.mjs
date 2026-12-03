@@ -214,3 +214,46 @@ test("refresh() re-subscribes once (after an integration reload)", async () => {
   assert.equal(hass.connection.subs.filter((s) => s.active).length, 1);
   sync.stop();
 });
+
+/* ---------------------------------------------------------------- Fix-Runde 1 */
+
+test("failed subscribe (not_loaded) is retried on the 60 s tick until it succeeds", async () => {
+  const hass = fakeHass();
+  const conn = hass.connection, realSub = conn.subscribeMessage;
+  let attempts = 0;
+  conn.subscribeMessage = (cb, msg) => {
+    attempts += 1;
+    return attempts === 1 ? Promise.reject(new Error("not_loaded")) : realSub(cb, msg);
+  };
+  const { sync, timers } = makeSync(hass);
+  sync.start();
+  await flush(); await flush();
+  assert.equal(sync.available, false);
+  assert.equal(attempts, 1);                         // die 5 Start-Pings versuchen kein neues Abo
+  timers[0].fn();                                    // 60-s-Takt
+  await flush();
+  assert.equal(attempts, 2);
+  assert.equal(sync.available, true);
+  conn.emit({ anchor: anchor(3), track_uri: "spotify:track:A" });
+  assert.equal(sync.anchor.seq, 3);
+  timers[0].fn();                                    // läuft das Abo, kein weiterer Versuch
+  await flush();
+  assert.equal(attempts, 2);
+  assert.equal(conn.subs.filter((s) => s.active).length, 1);
+  sync.stop();
+});
+
+test("refresh() drops the old anchor: after an app restart seq 1 for the same track is accepted", async () => {
+  const hass = fakeHass();
+  const { sync } = makeSync(hass);
+  sync.start();
+  await flush();
+  hass.connection.emit({ anchor: anchor(42), track_uri: "spotify:track:A" });
+  assert.equal(sync.anchor.seq, 42);
+  sync.refresh();
+  assert.equal(sync.anchor, null);
+  await flush();
+  hass.connection.emit({ anchor: anchor(1), track_uri: "spotify:track:A" });   // App neu gestartet: seq wieder 1
+  assert.equal(sync.anchor.seq, 1);
+  sync.stop();
+});

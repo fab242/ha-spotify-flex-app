@@ -197,15 +197,18 @@ class SpotifyFlexFlowCard extends HTMLElement {
   }
 
   /* Neuladen der Integration: am alten Abo kommen keine Anker mehr. Spielt ein Titel länger ohne
-     passenden Anker, einmal neu abonnieren (höchstens alle 30 s). */
+     passenden Anker, neu abonnieren (höchstens alle 30 s und höchstens 2-mal je Titel – passt der Anker
+     nie, z. B. anderes URI-Format oder Episode, ruht es bis zum nächsten Titelwechsel). */
   _syncWatch() {
-    const sync = this._sync;
-    if (!sync?.available || this._st?.state !== "playing" || !this._attrs.media_content_id
-      || sync.anchor?.track_uri === this._attrs.media_content_id) { this._syncMiss = null; return; }
+    const sync = this._sync, uri = this._attrs.media_content_id || null;
+    if (uri !== this._syncUri) { this._syncUri = uri; this._syncRefreshes = 0; this._syncMiss = null; }
+    if (!sync?.available || this._st?.state !== "playing" || !uri
+      || sync.anchor?.track_uri === uri) { this._syncMiss = null; return; }
+    if (this._syncRefreshes >= 2) return;
     const now = performance.now();
     if (this._syncMiss == null) this._syncMiss = now;
     if (now - this._syncMiss > 8000 && !(now - (this._syncRefreshed ?? -Infinity) < 30000)) {
-      this._syncRefreshed = now; this._syncMiss = null;
+      this._syncRefreshed = now; this._syncMiss = null; this._syncRefreshes += 1;
       sync.refresh();
     }
   }

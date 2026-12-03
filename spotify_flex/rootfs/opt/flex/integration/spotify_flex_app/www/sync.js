@@ -39,7 +39,8 @@ export class AnchorSync {
     this._pingEvery = opts.pingEveryMs ?? 60000;
     this._listeners = new Set();
     this._running = false;
-    this._gen = 0;            // erhöht bei jedem start/stop/refresh: späte Antworten alter Läufe verwerfen
+    this._gen = 0;            // erhöht bei jedem start/stop: späte Antworten alter Läufe verwerfen
+                              // (refresh() behält den Lauf; dort trennt das Abo-Token alte von neuen Antworten)
     this._reset();
   }
 
@@ -61,7 +62,7 @@ export class AnchorSync {
     this._subscribe(gen);
     (async () => {
       for (let i = 0; i < this._pingCount && this._gen === gen; i++) await this._ping(gen);
-      if (this._gen === gen) this._timer = this._setInterval(() => this._ping(gen), this._pingEvery);
+      if (this._gen === gen) this._timer = this._setInterval(() => this._tick(gen), this._pingEvery);
     })();
   }
 
@@ -73,11 +74,22 @@ export class AnchorSync {
     this._reset();
   }
 
-  /** Neu abonnieren (z. B. nach Neuladen der Integration kommen am alten Abo keine Anker mehr). */
+  /** Neu abonnieren (z. B. nach Neuladen der Integration kommen am alten Abo keine Anker mehr).
+   *  Der alte Anker wird verworfen: nach einem Neustart der App beginnt seq wieder bei 1, und der
+   *  frische Anker desselben Titels darf nicht als „älter“ verworfen werden. */
   refresh() {
     if (!this._running) return;
     this._unsubscribe();
+    this.anchor = null;
     this._subscribe(this._gen);
+  }
+
+  /** 60-s-Takt: Uhr nachmessen; ist das Abo fehlgeschlagen (z. B. not_loaded beim Start der
+   *  Integration), es hier erneut versuchen – nicht, solange noch ein Versuch läuft. */
+  _tick(gen) {
+    if (this._gen !== gen) return;
+    if (this.available === false && !this._sub) this._subscribe(gen);
+    this._ping(gen);
   }
 
   /** Gehörte Position in ms oder null (kein Anker, kein passender Titel, Uhrabweichung noch unbekannt). */
@@ -102,7 +114,9 @@ export class AnchorSync {
       if (this._gen !== gen || !Number.isFinite(res?.server_ms)) return;
       this._samples = [...this._samples, { t0, t1, server_ms: res.server_ms }].slice(-KEEP_SAMPLES);
       this.skew = estimateSkew(this._samples);
-    } catch (_) { /* ältere Integration ohne ping: Position bleibt null → Rückfall auf den Zustand */ }
+    } catch (err) {   // ältere Integration ohne ping: Position bleibt null → Rückfall auf den Zustand
+      console.debug("spotify-flex: ping fehlgeschlagen", err);
+    }
   }
 
   _subscribe(gen) {
@@ -114,7 +128,8 @@ export class AnchorSync {
     p.then((unsub) => {
       if (this._sub === token && this._gen === gen) { token.unsub = unsub; this.available = true; }
       else if (typeof unsub === "function") unsub();     // inzwischen gestoppt/erneuert: gleich wieder abmelden
-    }, () => {
+    }, (err) => {
+      console.debug("spotify-flex: Anker-Abo fehlgeschlagen", err);
       if (this._sub === token) { this._sub = null; this.available = false; }
     });
   }

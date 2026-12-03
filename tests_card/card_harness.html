@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spotify Flex Flow – Testseite</title>
+<style>
+  body { margin: 0; padding: 16px; background: #f4f8fc; font-family: Roboto, "Segoe UI", system-ui, sans-serif; }
+  #wrap { max-width: 100%; }
+</style>
+</head>
+<body>
+<div id="wrap"></div>
+<script type="module">
+  // Testbilder ohne Netz
+  const cover = (a, b) => "data:image/svg+xml;utf8," + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="300" height="300" fill="url(#g)"/><circle cx="150" cy="150" r="70" fill="rgba(255,255,255,.25)"/></svg>`);
+  window.__covers = { now: cover("#2b5876", "#4e4376"), next: cover("#ee9ca7", "#ffdde1"), p1: cover("#11998e", "#38ef7d"), p2: cover("#fc5c7d", "#6a82fb") };
+  if (window.__coverOverride !== undefined) window.__covers.now = window.__coverOverride;  // Test: echtes Cover oder null
+  const lrc = ["[00:00.00]Intro", "[00:05.00]Erste Zeile im Takt", "[00:10.00]Zweite Zeile, ein bisschen länger als die erste", "[00:15.00]Dritte Zeile", "[00:20.00]Refrain – alle singen mit", "[00:25.00]Noch eine Zeile", "[00:30.00]Und noch eine", "[00:35.00]Fast geschafft", "[00:40.00]Ende"].join("\n");
+  const realFetch = window.fetch;
+  window.fetch = async (url, opts) => {
+    if (String(url).includes("lrclib.net")) { window.__lrc = (window.__lrc || 0) + 1;
+      if (window.__lrcHook && !window.__lrcHook(String(url))) return new Response("", { status: 404 });
+      return new Response(JSON.stringify({ syncedLyrics: window.__longLrc || lrc, plainLyrics: "" }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return realFetch(url, opts);
+  };
+  const now = new Date(Date.now() - 1000).toISOString();
+  const params = new URLSearchParams(location.search);
+  const states = {
+    "media_player.spotify_flex_player": { entity_id: "media_player.spotify_flex_player", state: params.get("state") || "playing", attributes: {
+      friendly_name: "Spotify Flex Player", media_title: "Euphoria (Firefly)", media_artist: "Delerium", media_album_name: "Karma",
+      media_content_id: "spotify:track:T1", media_duration: 328, media_position: Number(params.get("pos") || 21), media_position_updated_at: now,
+      entity_picture: window.__covers.now, volume_level: 0.42, shuffle: true, repeat: "all", source: "Wohnzimmer",
+      speakers: ["HomePod Links", "HomePod Rechts"],
+      speaker_entities: ["media_player.homepod_links_spotify_flex", "media_player.homepod_rechts_spotify_flex", "media_player.badezimmer_spotify_flex", "media_player.kinderzimmer_spotify_flex"],
+      group_entity: "select.spotify_flex_lautsprecher_gruppe", sleep_timer_ends: params.has("timer") ? new Date(Date.now() + 1500000).toISOString() : null } },
+    "media_player.homepod_links_spotify_flex": { entity_id: "media_player.homepod_links_spotify_flex", state: "playing", attributes: { friendly_name: "HomePod Links Spotify Flex", volume_level: 0.5 } },
+    "media_player.homepod_rechts_spotify_flex": { entity_id: "media_player.homepod_rechts_spotify_flex", state: "playing", attributes: { friendly_name: "HomePod Rechts Spotify Flex", volume_level: 0.48 } },
+    "media_player.badezimmer_spotify_flex": { entity_id: "media_player.badezimmer_spotify_flex", state: "off", attributes: { friendly_name: "Badezimmer Spotify Flex", volume_level: 0.3 } },
+    "media_player.kinderzimmer_spotify_flex": { entity_id: "media_player.kinderzimmer_spotify_flex", state: "off", attributes: { friendly_name: "Kinderzimmer Spotify Flex", volume_level: 0.3 } },
+    "select.spotify_flex_lautsprecher_gruppe": { entity_id: "select.spotify_flex_lautsprecher_gruppe", state: "Wohnzimmer", attributes: { options: ["Aus", "Wohnzimmer", "Überall"] } },
+    "media_player.wohnzimmer_4": { entity_id: "media_player.wohnzimmer_4", state: "idle", attributes: { friendly_name: "Wohnzimmer MA" } },
+  };
+  const entities = {}; // absichtlich leer: die Kachel muss ohne Entitätsregister auskommen
+  window.__calls = [];
+  const browse = {
+    "flex:node:playlists@0": [
+      { title: "Fabian", media_class: "playlist", media_content_id: "flex:node:playlist:P1@0#spotify:playlist:P1", can_play: true, can_expand: true, thumbnail: window.__covers.p1 },
+      { title: "Sport", media_class: "playlist", media_content_id: "flex:node:playlist:P2@0#spotify:playlist:P2", can_play: true, can_expand: true, thumbnail: window.__covers.p2 },
+      { title: "Chill am Abend mit einem sehr langen Namen", media_class: "playlist", media_content_id: "flex:node:playlist:P3@0#spotify:playlist:P3", can_play: true, can_expand: true, thumbnail: null },
+      { title: "Mehr …", media_class: "directory", media_content_id: "flex:node:playlists@50", can_play: false, can_expand: true },
+    ],
+    "flex:node:playlist:P1@0#spotify:playlist:P1": [
+      { title: "Euphoria (Firefly)", media_class: "track", media_content_id: "spotify:track:T1|spotify:playlist:P1", can_play: true, can_expand: false, thumbnail: window.__covers.now },
+      { title: "Silence", media_class: "track", media_content_id: "spotify:track:T2|spotify:playlist:P1", can_play: true, can_expand: false, thumbnail: window.__covers.next },
+    ],
+  };
+  const hass = {
+    states, entities, language: "de", services: { spotify_flex_app: params.has("nobrowse") ? { equalizer: {} }
+      : { equalizer: {}, browse: {}, ...(params.has("exact") ? { lyrics: {}, lyrics_coverage: {}, lyrics_play_pending: {}, set_lyrics: {} } : {}) } },
+    hassUrl: (p) => p,
+    callService: async (domain, service, data) => { window.__calls.push([domain, service, data]); },
+    callWS: async (msg) => {
+      window.__calls.push(["ws", msg.type, msg]);
+      if (msg.type === "media_player/browse_media") return { title: "x", children: browse[msg.media_content_id] || [] };
+      if (msg.type === "call_service") {
+        const s = msg.service;
+        if (s === "queue") return { response: { current: { title: "Euphoria (Firefly)", subtitle: "Delerium", image: window.__covers.now, type: "track", uri: "spotify:track:T1" },
+          items: [{ title: "Silence", subtitle: "Delerium · Sarah McLachlan", image: window.__covers.next, type: "track", uri: "spotify:track:T2", play_id: "spotify:track:T2" },
+                  { title: "Innocente", subtitle: "Delerium", image: null, type: "track", uri: "spotify:track:T3", play_id: "spotify:track:T3" }] } };
+        if (s === "like") {
+          const d = msg.service_data || {};
+          return { response: { uri: d.uri || "spotify:track:T1", liked: d.action !== "remove" } };
+        }
+        if (s === "set_lyrics") {
+          window.__custom = String(msg.service_data.text || "").trim() || null;
+          return { response: { uri: msg.service_data.uri, custom: !!window.__custom, lines: window.__custom ? window.__custom.split("\n").length : 0, timed: false } };
+        }
+        if (s === "lyrics" && params.has("nolyrics")) {
+          return { response: window.__custom
+            ? { uri: msg.service_data.uri, source: "custom", custom: true, lines: [], text: window.__custom, analysis: "running", aligned: 0, total: 0, exact: false }
+            : { uri: msg.service_data.uri, source: null, lines: [], text: "", analysis: "off", aligned: 0, total: 0, exact: false } };
+        }
+        if (s === "lyrics") {
+          window.__lyricsCalls = (window.__lyricsCalls || 0) + 1;
+          const exactRound = window.__lyricsCalls > 1;   // beim Nachladen ist eine Zeile mehr fertig
+          const lines = [{ t: 0, text: "Intro" }, { t: 5000, text: "Erste Zeile im Takt" },
+            { t: 10000, text: "Zweite Zeile, ein bisschen länger als die erste" }, { t: 15000, text: "Dritte Zeile" },
+            { t: 20000, text: "Refrain – alle singen mit" }, { t: 25000, text: "Noch eine Zeile" }];
+          lines[1].words = [{ w: "Erste", s: 5310, e: 5600 }, { w: "Zeile", s: 5700, e: 6100 }, { w: "im", s: 6150, e: 6300 }, { w: "Takt", s: 6400, e: 7200 }];
+          lines[4].words = [{ w: "Refrain", s: 20480, e: 21000 }, { w: "alle", s: 21300, e: 21600 }, { w: "singen", s: 21700, e: 22200 }, { w: "mit", s: 22300, e: 22900 }];
+          if (exactRound) lines[3].words = [{ w: "Dritte", s: 15200, e: 15700 }, { w: "Zeile", s: 15800, e: 16500 }];
+          return { response: { uri: msg.service_data.uri, source: "lrclib", lines, text: "", analysis: "running",
+            aligned: exactRound ? 3 : 2, total: 6, exact: false } };
+        }
+        if (s === "lyrics_play_pending") return { response: msg.service_data.dry_run
+          ? { count: 7, pending: 7, total: 24, exact: 15, started: false } : { count: 7, pending: 7, total: 24, started: true } };
+        if (s === "lyrics_coverage") return { response: { available: true, exact: 1, total: (msg.service_data.uris || []).length } };
+        if (s === "browse") {
+          const node = (msg.service_data.node || "").split("#")[0];
+          const pod = {
+            "flex:node:shows@0": [
+              { title: "Lage der Nation", subtitle: "Philip Banse & Ulf Buermeyer", image: window.__covers.p1, type: "show", uri: "spotify:show:S1", browse_id: "flex:node:show:S1@0", play_id: "flex:node:show:S1@0#spotify:show:S1" },
+              { title: "Gemischtes Hack", subtitle: "Felix Lobrecht & Tommi Schmitt", image: window.__covers.p2, type: "show", uri: "spotify:show:S2", browse_id: "flex:node:show:S2@0", play_id: "flex:node:show:S2@0#spotify:show:S2" }],
+            "flex:node:show:S1@0": [
+              { title: "LdN 412 – Haushalt, Rente, Wehrpflicht", subtitle: "16. Okt. 2026 · 1 Std. 32 Min.", image: window.__covers.p1, type: "episode", uri: "spotify:episode:E1", play_id: "spotify:episode:E1|spotify:show:S1", progress: 0, fully_played: false },
+              { title: "LdN 411 – Wahlen im Osten", subtitle: "12. Okt. 2026 · 1 Std. 20 Min. · noch 1 Std. 7 Min.", image: window.__covers.p1, type: "episode", uri: "spotify:episode:E2", play_id: "spotify:episode:E2|spotify:show:S1", resume_ms: 754000, progress: 0.157, fully_played: false },
+              { title: "LdN 410 – Klimageld", subtitle: "9. Okt. 2026 · 1 Std. 15 Min. · angehört", image: window.__covers.p1, type: "episode", uri: "spotify:episode:E3", play_id: "spotify:episode:E3|spotify:show:S1", progress: 1, fully_played: true }],
+            "flex:node:episodes@0": [
+              { title: "LdN 405 – Sonderfolge", subtitle: "Lage der Nation · 1. Sept. 2026 · 58 Min.", image: window.__covers.p1, type: "episode", uri: "spotify:episode:E9", play_id: "spotify:episode:E9", progress: 0 }],
+          }[node];
+          if (pod) return { response: { items: pod, next: null } };
+          const kids = browse[node] || browse[msg.service_data.node] || Object.entries(browse).find(([k]) => k.split("#")[0] === node)?.[1] || [];
+          return { response: { items: kids.filter((c) => c.title !== "Mehr …").map((c) => ({ title: c.title, subtitle: c.media_class === "playlist" ? "Fabian · 24 Titel" : "", image: c.thumbnail,
+            type: c.media_class, uri: c.can_expand ? c.media_content_id.split("#")[1] : c.media_content_id.split("|")[0],
+            play_id: c.can_play ? c.media_content_id : null, browse_id: c.can_expand ? c.media_content_id.split("#")[0] : null })),
+            next: kids.some((c) => c.title === "Mehr …") ? "flex:node:playlists@50" : null } };
+        }
+        if (s === "search" && (msg.service_data.types || []).join() === "show") return { response: { groups: [{ type: "show", items: [
+          { title: "Lage der Nation", subtitle: "Philip Banse & Ulf Buermeyer", image: window.__covers.p1, type: "show", uri: "spotify:show:S1", browse_id: "flex:node:show:S1@0", play_id: "flex:node:show:S1@0#spotify:show:S1" },
+          { title: "Lanz & Precht", subtitle: "ZDF", image: window.__covers.next, type: "show", uri: "spotify:show:S3", browse_id: "flex:node:show:S3@0", play_id: "flex:node:show:S3@0#spotify:show:S3" }] }] } };
+        if (s === "search" && (msg.service_data.types || []).join() === "playlist") return { response: { groups: [{ type: "playlist", items: [
+          { title: "Dark Wave Classics", subtitle: "von Spotify", image: window.__covers.p2, type: "playlist", uri: "spotify:playlist:PUB1", browse_id: "flex:node:playlist:PUB1@0", play_id: "flex:node:playlist:PUB1@0#spotify:playlist:PUB1" },
+          { title: "Synthpop 80s", subtitle: "von Fan", image: window.__covers.p1, type: "playlist", uri: "spotify:playlist:PUB2", browse_id: "flex:node:playlist:PUB2@0", play_id: "flex:node:playlist:PUB2@0#spotify:playlist:PUB2" }] }] } };
+        if (s === "search") return { response: { groups: [{ type: "track", items: [{ title: "Euphoria", subtitle: "Delerium", image: window.__covers.now, type: "track", uri: "spotify:track:T1", play_id: "spotify:track:T1" }] },
+          { type: "artist", items: [{ title: "Delerium", subtitle: "", image: window.__covers.p2, type: "artist", uri: "spotify:artist:A1", browse_id: "flex:node:artist:A1@0", play_id: "flex:node:artist:A1@0#spotify:artist:A1" }] }] } };
+        if (s === "sleep_timer") return { response: { ends_at: null } };
+        if (s === "equalizer") {
+          const presets = [["flat", "Flach", [0, 0, 0, 0, 0, 0]], ["acoustic", "Akustik", [3, 2.5, 0.5, 1, 2, 2.5]], ["bass_boost", "Bass-Booster", [6, 4, 1, 0, 0, 0]],
+            ["classical", "Klassik", [3, 2, -1, 0, 2, 3.5]], ["pop", "Pop", [-1, 1, 3.5, 3, 1, -1]], ["rock", "Rock", [4.5, 3, -1, -0.5, 2, 4]],
+            ["small_speakers", "Kleine Lautsprecher", [5, 4, 2, 0, -1, -3]], ["vocal", "Gesangs-Booster", [-2, -2, 1.5, 3.5, 3, 0]]]
+            .map(([id, name, gains]) => ({ id, name, gains }));
+          const eq = window.__eq = window.__eq || { enabled: false, preset: "flat", gains: [0, 0, 0, 0, 0, 0] };
+          const d = msg.service_data || {};
+          if (d.preset) { eq.preset = d.preset; eq.gains = presets.find((p) => p.id === d.preset).gains.slice(); eq.enabled = true; }
+          if (d.gains) { eq.gains = d.gains.slice(); const m = presets.find((p) => p.gains.join() === eq.gains.join()); eq.preset = m ? m.id : "custom"; }
+          if ("enabled" in d) eq.enabled = d.enabled;
+          return { response: { ...eq, gains: eq.gains.slice(), bands: [60, 150, 400, 1000, 2400, 15000], max: 12, presets } };
+        }
+      }
+      return {};
+    },
+  };
+  if (params.has("idle")) {
+    const a = states["media_player.spotify_flex_player"].attributes;
+    states["media_player.spotify_flex_player"].state = "idle";
+    for (const k of ["media_title", "media_artist", "media_album_name", "media_content_id", "media_duration", "media_position", "entity_picture"]) delete a[k];
+  }
+  if (params.has("cw")) document.getElementById("wrap").style.width = params.get("cw") + "px";
+  window.__hass = hass;
+  await import("../spotify_flex/rootfs/opt/flex/integration/spotify_flex_app/www/spotify-flex-flow-card.js");
+  const card = document.createElement("spotify-flex-flow-card");
+  card.setConfig({ entity: "media_player.spotify_flex_player", height: Number(params.get("h") || 600), ...(window.__extraConfig || {}) });
+  document.getElementById("wrap").append(card);
+  card.hass = hass;
+  window.__card = card;
+</script>
+</body>
+</html>

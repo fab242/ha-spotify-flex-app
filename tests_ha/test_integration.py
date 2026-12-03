@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from homeassistant import config_entries
+from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
@@ -18,6 +19,7 @@ from pytest_homeassistant_custom_component.common import mock_component
 
 import custom_components.spotify_flex_app.client  # noqa: E402,F401  (patch target)
 from custom_components.spotify_flex_app.client import FlexError
+from custom_components.spotify_flex_app.const import VERSION
 
 DOMAIN = "spotify_flex_app"
 
@@ -124,8 +126,12 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 
 @pytest.fixture(autouse=True)
 def frontend_stub(hass: HomeAssistant):
-    """Manifest hängt von frontend ab (Karte, B3.2); das Paket hass_frontend fehlt in der Testumgebung."""
+    """Manifest hängt von frontend ab (Karte, B3.2); das Paket hass_frontend fehlt in der Testumgebung.
+
+    Der Stub legt die Liste der Zusatzmodule an, die das echte frontend beim Setup anlegt – damit läuft
+    frontend.add_extra_js_url unverändert, und die Tests können die eingetragene URL prüfen."""
     mock_component(hass, "frontend")
+    hass.data[DATA_EXTRA_MODULE_URL] = UrlManager(lambda *_: None, [])
 
 
 @pytest.fixture
@@ -640,3 +646,20 @@ async def test_anchor_without_position_falls_back_to_status(hass: HomeAssistant,
     st = hass.states.get("media_player.spotify_flex_player")
     assert st.attributes["media_position"] == 12
     assert abs(st.attributes["media_position_updated_at"].timestamp() * 1000 - at) < 1
+
+
+async def test_card_served(hass: HomeAssistant, fake: FakeApp, hass_client) -> None:
+    """B3.2: Die mitgelieferte Karte liegt unter dem versionierten Pfad und ist als Frontend-Modul eingetragen."""
+    await _setup_via_discovery(hass)
+    url = f"/spotify_flex_app/card/{VERSION}/spotify-flex-flow-card.js"
+    assert url in hass.data[DATA_EXTRA_MODULE_URL].urls
+    client = await hass_client()
+    resp = await client.get(url)
+    assert resp.status == 200
+    assert "javascript" in resp.headers["Content-Type"]
+    body = await resp.text()
+    assert 'customElements.define("spotify-flex-flow-card", SpotifyFlexFlowCard)' in body
+    # die Teilmodule liegen relativ daneben
+    for name in ("card.js", "player.js", "lyrics.js", "library.js", "speakers.js", "editor.js", "sync.js"):
+        part = await client.get(f"/spotify_flex_app/card/{VERSION}/{name}")
+        assert part.status == 200 and "javascript" in part.headers["Content-Type"], name

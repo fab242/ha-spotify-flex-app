@@ -657,6 +657,7 @@ async def test_card_served(hass: HomeAssistant, fake: FakeApp, hass_client) -> N
     resp = await client.get(url)
     assert resp.status == 200
     assert "javascript" in resp.headers["Content-Type"]
+    assert resp.headers.get("Cache-Control")  # cache_headers=True: versionierter Pfad darf lange gecacht werden
     body = await resp.text()
     assert 'customElements.define("spotify-flex-flow-card", SpotifyFlexFlowCard)' in body
     # die Teilmodule liegen relativ daneben

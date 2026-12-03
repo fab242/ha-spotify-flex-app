@@ -50,7 +50,7 @@ async def main() -> None:
           const r = window.__card.shadowRoot;
           const card = r.querySelector('ha-card').getBoundingClientRect(), host = window.__card.getBoundingClientRect();
           return { ratio: +(card.width / host.width).toFixed(2), leftGap: Math.round(card.left - host.left), rightGap: Math.round(host.right - card.right),
-                   buttons: [...r.querySelectorAll('.actions [data-a]')].map((x) => x.dataset.a),
+                   buttons: [...r.querySelectorAll('.actions [data-a]:not([hidden])')].map((x) => x.dataset.a),
                    raised: window.__card.classList.contains('depth-raised'), art: window.__card.classList.contains('has-art'),
                    ball: r.querySelector('.lyrics-panel .ball')?.classList.contains('on') };
         }""")

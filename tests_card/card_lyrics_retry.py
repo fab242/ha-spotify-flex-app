@@ -16,7 +16,11 @@ async def main():
           const st = {...old, attributes: {...old.attributes, media_title: 'Silence', media_artist: 'Delerium', media_content_id: 'spotify:track:T2'}};
           window.__card.hass = {...h, states: {...h.states, 'media_player.spotify_flex_player': st}}; }""")
         info = "() => { const box = window.__card.shadowRoot.querySelector('.lyrics-panel .lyrics-copy'); return {lines: box.querySelectorAll('.lyric-line').length, msg: (box.querySelector('.lmsg')||{}).textContent, calls: window.__lrc}; }"
-        await p.wait_for_timeout(1000); print("1s", await p.evaluate(info))
-        await p.wait_for_timeout(6500); print("7.5s", await p.evaluate(info))
+        await p.wait_for_timeout(1000); first = await p.evaluate(info); print("1s", first)
+        # get + search for the new track failed: still searching, no lines yet
+        assert first["lines"] == 0 and "gesucht" in (first["msg"] or ""), first
+        await p.wait_for_timeout(6500); later = await p.evaluate(info); print("7.5s", later)
+        # retry after 6 s succeeded: all 9 lines shown, no message, exactly one more lrclib call
+        assert later["lines"] == 9 and later["msg"] is None and later["calls"] == first["calls"] + 1, later
         await b.close()
 asyncio.run(main())

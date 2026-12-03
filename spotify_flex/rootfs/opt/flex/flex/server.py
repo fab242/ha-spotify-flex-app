@@ -93,6 +93,8 @@ class App:
         self.latency = deque(maxlen=15)
         # eine Uhr für die hörbare Position: Soloist-Position − Latenz + Nutzerversatz
         self.clock = Clock(self.latency_ms, lambda: appopts.sync_offset(self.options))
+        # Live-Dynamik nur senden, solange die HA-Integration sie will (POST /api/dynamics); nach Start aus
+        self.dynamics_on = False
         try:
             saved = json.loads(LATENCY_FILE.read_text()).get("latency_ms")
             if isinstance(saved, (int, float)) and 0 <= saved <= 12000:
@@ -121,7 +123,7 @@ class App:
                                    self.analysis,
                                    lambda: (self.status, self.status_at), no_lyrics_file="/data/lyrics_none_v2.json",
                                    latency=self.latency_ms, clock=self.clock,
-                                   dynamics_notify=lambda data: self.broadcast({"type": "dynamics", "data": data}),
+                                   dynamics_notify=self.notify_dynamics,
                                    playlists=PlaylistIndex(self.api.playlist_snapshots, self.api.playlist_track_ids,
                                                            "/data/lyrics_playlists.json",
                                                            names=lambda: getattr(self.api, "playlist_names", {}))
@@ -316,6 +318,10 @@ class App:
             await self.refresh_status()
             await self.broadcast({"type": "status", "data": self.player_view(), "event": kind})
 
+    async def notify_dynamics(self, data: dict) -> None:
+        if self.dynamics_on:
+            await self.broadcast({"type": "dynamics", "data": data})
+
     async def broadcast(self, message: dict) -> None:
         dead = []
         for ws in self.sockets:
@@ -352,7 +358,7 @@ class App:
                 "beats": self.lyricsync.beats_for((track.get("uri") or "").rpartition(":")[2])
                 if getattr(self, "lyricsync", None) else None,
                 "dynamics": self.lyricsync.dynamics_for((track.get("uri") or "").rpartition(":")[2])
-                if getattr(self, "lyricsync", None) else None,
+                if getattr(self, "lyricsync", None) and self.dynamics_on else None,
                 "format": track.get("format"),
             }
         steps = s.get("volume_steps") or 100
@@ -727,6 +733,14 @@ def build_app() -> web.Application:
             flex.sync_wake.set()
         status = await flex.refresh_status(broadcast=True)
         return ok({"player": flex.player_view(), "raw": bool(status)})
+
+    @r.post("/api/dynamics")
+    async def api_dynamics(request):
+        on = (await body(request)).get("on")
+        if not isinstance(on, bool):
+            raise ValueError("'on' muss true oder false sein")
+        flex.dynamics_on = on
+        return ok({"on": flex.dynamics_on})
 
     # ---- speakers (OwnTone outputs)
     @r.get("/api/speakers")

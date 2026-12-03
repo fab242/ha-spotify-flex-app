@@ -14,6 +14,7 @@ from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
+from pytest_homeassistant_custom_component.common import mock_component
 
 import custom_components.spotify_flex_app.client  # noqa: E402,F401  (patch target)
 
@@ -80,6 +81,8 @@ class FakeApp:
             return {"uri": params.get("uri"), "source": "lrclib", "lines": [{"t": 1000, "text": "Hallo Welt",
                     "words": [{"w": "Hallo", "s": 1210, "e": 1500}, {"w": "Welt", "s": 1600, "e": 2100}]}],
                     "text": "", "analysis": "done", "aligned": 1, "total": 1, "exact": True}
+        if path == "/api/dynamics" and method == "POST":
+            return {"on": bool(body["on"])}
         if path == "/api/lyrics/coverage":
             return {"available": True, "exact": 1, "total": len(body["uris"])}
         if path == "/api/lyrics/play_pending":
@@ -104,13 +107,20 @@ class FakeApp:
     async def state_(self):
         return await self.request("GET", "/api/state")
 
-    async def events(self, on_message, stop):
+    async def events(self, on_message, stop, on_connect=None):
+        self.on_connect = on_connect
         await stop.wait()
 
 
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     yield
+
+
+@pytest.fixture(autouse=True)
+def frontend_stub(hass: HomeAssistant):
+    """Manifest hängt von frontend ab (Karte, B3.2); das Paket hass_frontend fehlt in der Testumgebung."""
+    mock_component(hass, "frontend")
 
 
 @pytest.fixture
@@ -409,41 +419,128 @@ async def test_beat_attributes_from_app(hass: HomeAssistant, fake: FakeApp) -> N
     assert st.attributes["beat_offset_ms"] == 210
     assert st.attributes["beat_confidence"] == 0.8
 
-async def test_dynamics_attributes_push_and_expiry(hass: HomeAssistant, fake: FakeApp) -> None:
-    """Nur gültige zeitnahe Frames zum aktuellen Titel; WebSocket-Stillstand räumt auf."""
-    track = fake.state["player"]["track"]
-    track["dynamics"] = {"track_id": "T1", "valid": True, "frame_ms": 1000,
-                         "bass_energy": 184, "energy": 151, "onset_strength": 208,
-                         "sampled_at_ms": int(time.time() * 1000)}
+
+# ---------------------------------------------------------------- B3.1: Anker-Abo und Uhrabgleich
+
+SERVICES = ("announce", "stop_announcement", "search", "queue", "lyrics", "lyrics_coverage", "lyrics_play_pending",
+            "set_lyrics", "browse", "add_to_queue", "like", "sleep_timer", "equalizer")
+
+
+def _anchor(seq: int, uri: str = "spotify:track:T1", heard_ms: int = 30000, wall_ms: int | None = None,
+            playing: bool = True) -> dict:
+    """So sieht Anchor.as_dict() der App aus."""
+    return {"track_uri": uri, "heard_ms": heard_ms, "mono_ns": 123_000_000 + seq, "playing": playing, "seq": seq,
+            "wall_ms": int(time.time() * 1000) if wall_ms is None else wall_ms, "offset_ms": 0}
+
+
+def _coord(hass: HomeAssistant):
+    return hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+
+
+def _dynamics_calls(fake: FakeApp) -> list:
+    return [c[2] for c in fake.calls if c[1] == "/api/dynamics"]
+
+
+async def test_entities_and_services_unchanged(hass: HomeAssistant, fake: FakeApp) -> None:
     await _setup_via_discovery(hass)
-    player_id = "media_player.spotify_flex_player"
-    st = hass.states.get(player_id)
-    assert st.attributes["dynamics_valid"] is True
-    assert st.attributes["dynamics_track_id"] == "T1"
-    assert st.attributes["dynamics_frame_ms"] == 1000
-    assert st.attributes["dynamics_bass_energy"] == 184
-    assert st.attributes["dynamics_energy"] == 151
-    assert st.attributes["dynamics_onset_strength"] == 208
+    assert hass.states.get("media_player.spotify_flex_player")
+    for service in SERVICES:
+        assert hass.services.has_service(DOMAIN, service), service
 
-    coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
-    await coordinator._on_message({"type": "dynamics", "data": {
-        "track_id": "NOT_CURRENT", "valid": True, "frame_ms": 1100,
-        "bass_energy": 255, "energy": 255, "onset_strength": 255,
-        "sampled_at_ms": int(time.time() * 1000)}})
-    await hass.async_block_till_done()
-    assert hass.states.get(player_id).attributes["dynamics_bass_energy"] == 184
 
-    await coordinator._on_message({"type": "dynamics", "data": {
-        "track_id": "T1", "valid": True, "frame_ms": 1100,
-        "bass_energy": 200, "energy": 140, "onset_strength": 225,
-        "sampled_at_ms": int(time.time() * 1000)}})
+async def test_announce_schema_unchanged(hass: HomeAssistant, fake: FakeApp) -> None:
+    orig = fake.request
+
+    async def extra(method, path, body=None, params=None, timeout=20):
+        if path == "/api/announce":
+            fake.calls.append((method, path, body, timeout))
+            return {"played": len(body["items"])}
+        return await orig(method, path, body, params, timeout)
+
+    with patch(f"custom_components.{DOMAIN}.client.FlexClient.request", side_effect=extra):
+        await _setup_via_discovery(hass)
+        r = await hass.services.async_call(DOMAIN, "announce", {
+            "media": ["https://example.org/a.mp3"], "group": "Wohnzimmer", "wait": True, "timeout": 60,
+        }, blocking=True, return_response=True)
+    assert r == {"played": 1}
+    body = next(c[2] for c in fake.calls if c[1] == "/api/announce")
+    assert (body["group"], body["wait"], body["timeout"]) == ("Wohnzimmer", True, 60)
+
+
+async def test_position_from_anchor(hass: HomeAssistant, fake: FakeApp) -> None:
+    await _setup_via_discovery(hass)
+    t = int(time.time() * 1000) - 1500
+    await _coord(hass)._on_message({"type": "anchor", "data": _anchor(7, heard_ms=30000, wall_ms=t)})
     await hass.async_block_till_done()
-    assert hass.states.get(player_id).attributes["dynamics_bass_energy"] == 200
-    coordinator._dynamics_seen_at -= 2
-    coordinator._invalidate_dynamics_if_stale()
+    st = hass.states.get("media_player.spotify_flex_player")
+    assert st.attributes["media_position"] == 30
+    assert abs(st.attributes["media_position_updated_at"].timestamp() * 1000 - t) < 1
+
+
+async def test_subscribe_gets_current_anchor_then_updates(hass: HomeAssistant, fake: FakeApp, hass_ws_client) -> None:
+    fake.state["player"].update(playing=False, paused=True)
+    await _setup_via_discovery(hass)
+    coordinator = _coord(hass)
+    await coordinator._on_message({"type": "anchor", "data": _anchor(5, heard_ms=42000, playing=False)})
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/ping"})
+    msg = await client.receive_json()
+    assert msg["success"] and abs(msg["result"]["server_ms"] - time.time() * 1000) < 2000
+
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/subscribe"})
+    msg = await client.receive_json()
+    assert msg["id"] == 2 and msg["success"]
+    first = await client.receive_json()
+    assert first["type"] == "event" and first["id"] == 2
+    assert first["event"]["anchor"]["playing"] is False
+    assert first["event"]["anchor"]["heard_ms"] == 42000
+    assert first["event"]["track_uri"] == "spotify:track:T1"
+
+    await coordinator._on_message({"type": "anchor", "data": _anchor(6, uri="spotify:track:T2", heard_ms=0)})
+    nxt = await client.receive_json()
+    assert nxt["event"]["track_uri"] == "spotify:track:T2"
+    assert nxt["event"]["anchor"]["seq"] > first["event"]["anchor"]["seq"]
+    # ohne Wunsch keine Dynamik
+    assert _dynamics_calls(fake) == []
+
+
+async def test_dynamics_toggled_by_subscribers(hass: HomeAssistant, fake: FakeApp, hass_ws_client) -> None:
+    await _setup_via_discovery(hass)
+    coordinator = _coord(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/subscribe", "dynamics": True})
+    assert (await client.receive_json())["success"]
+    first = await client.receive_json()
+    assert "anchor" in first["event"]
     await hass.async_block_till_done()
-    st = hass.states.get(player_id)
-    assert st.attributes["dynamics_valid"] is False
-    assert st.attributes["dynamics_frame_ms"] is None
-    assert st.attributes["dynamics_bass_energy"] is None
-    assert st.attributes["dynamics_onset_strength"] is None
+    assert _dynamics_calls(fake) == [{"on": True}]
+
+    frame = {"track_id": "T1", "valid": True, "frame_ms": 1000, "bass_energy": 184, "energy": 151,
+             "onset_strength": 208, "sampled_at_ms": int(time.time() * 1000)}
+    await coordinator._on_message({"type": "dynamics", "data": frame})
+    ev = await client.receive_json()
+    assert ev["id"] == 1 and ev["event"] == {"dynamics": frame}
+
+    # App neu verbunden (nach Neustart ist Dynamik aus): Wunsch erneut senden
+    await fake.on_connect()
+    await hass.async_block_till_done()
+    assert _dynamics_calls(fake) == [{"on": True}, {"on": True}]
+
+    await client.send_json({"id": 2, "type": "unsubscribe_events", "subscription": 1})
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert _dynamics_calls(fake) == [{"on": True}, {"on": True}, {"on": False}]
+
+
+async def test_no_dynamics_attributes(hass: HomeAssistant, fake: FakeApp) -> None:
+    fake.state["player"]["track"].update(
+        beats={"bpm": 123.4, "offset_ms": 210, "confidence": 0.8},
+        dynamics={"track_id": "T1", "valid": True, "frame_ms": 1000, "bass_energy": 184,
+                  "sampled_at_ms": int(time.time() * 1000)})
+    await _setup_via_discovery(hass)
+    await _coord(hass)._on_message({"type": "dynamics", "data": {"track_id": "T1", "valid": True, "bass_energy": 9}})
+    await hass.async_block_till_done()
+    st = hass.states.get("media_player.spotify_flex_player")
+    assert not [k for k in st.attributes if k.startswith("dynamics_")]
+    assert st.attributes["beat_bpm"] == 123.4

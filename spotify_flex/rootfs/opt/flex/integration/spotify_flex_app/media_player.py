@@ -76,13 +76,19 @@ class FlexBase(CoordinatorEntity[FlexCoordinator], MediaPlayerEntity):
 
     # ---- shared helpers
     def _remember_position(self) -> None:
-        """Position = what is audible (the app subtracts the measured audio delay).
+        """Position = what is audible, taken from the app's clock anchor.
 
-        It is stamped with the time the app measured it; a negative value means the
+        The anchor (heard_ms at wall_ms) already contains the measured audio delay and the user's
+        sync offset; nothing is added here. Without an anchor for the current title the position from
+        the status is used (stamped with the time the app measured it). A negative value means the
         previous track is still audible, so playback of this one starts in the future."""
         track = self.coordinator.player.get("track") or {}
-        pos = track.get("position_ms")
-        at = track.get("position_at")
+        anchor = self.coordinator.anchor or {}
+        if (anchor.get("heard_ms") is not None and anchor.get("track_uri")
+                and anchor.get("track_uri") == track.get("uri")):
+            pos, at = anchor["heard_ms"], anchor.get("wall_ms")
+        else:
+            pos, at = track.get("position_ms"), track.get("position_at")
         if pos is None:
             self._pos, self._pos_at, self._raw = None, None, None
             return
@@ -275,12 +281,9 @@ class FlexPlayer(FlexBase):
 
     _attr_translation_key = "player"
     _attr_supported_features = MAIN_FEATURES
-    # Takt ändert sich nur pro Titel und dient nur der Anzeige: nicht im Recorder speichern
-    _unrecorded_attributes = frozenset({
-        "beat_bpm", "beat_offset_ms", "beat_confidence",
-        "dynamics_valid", "dynamics_track_id", "dynamics_frame_ms",
-        "dynamics_bass_energy", "dynamics_energy", "dynamics_onset_strength",
-    })
+    # Takt ändert sich nur pro Titel und dient nur der Anzeige: nicht im Recorder speichern.
+    # Live-Dynamik ist kein Attribut mehr: nur über das WebSocket-Abo spotify_flex_app/subscribe (ws.py).
+    _unrecorded_attributes = frozenset({"beat_bpm", "beat_offset_ms", "beat_confidence"})
 
     def __init__(self, coordinator: FlexCoordinator) -> None:
         super().__init__(coordinator)
@@ -324,7 +327,6 @@ class FlexPlayer(FlexBase):
                 "audio_latency_ms": (self.coordinator.player.get("track") or {}).get("latency_ms"),
                 # Takt des Titels (für Visualisierungen; Taktstart in Titelposition wie media_position)
                 **self._beat_attrs(),
-                **self._dynamics_attrs(),
                 # all speaker players + group select, so cards need no registry lookup
                 "speaker_entities": [e for e in (self._speaker_entity_id(s["id"]) for s in self.coordinator.speakers) if e],
                 "group_entity": er.async_get(self.hass).async_get_entity_id("select", DOMAIN, "group")}
@@ -333,19 +335,6 @@ class FlexPlayer(FlexBase):
         b = (self.coordinator.player.get("track") or {}).get("beats") or {}
         return {"beat_bpm": b.get("bpm"), "beat_offset_ms": b.get("offset_ms"),
                 "beat_confidence": b.get("confidence")}
-
-    def _dynamics_attrs(self) -> dict:
-        d = self._track.get("dynamics") or {}
-        track_id = (self._track.get("uri") or "").rpartition(":")[2]
-        valid = d.get("valid") is True and d.get("track_id") == track_id
-        return {
-            "dynamics_valid": valid,
-            "dynamics_track_id": track_id or None,
-            "dynamics_frame_ms": d.get("frame_ms") if valid else None,
-            "dynamics_bass_energy": d.get("bass_energy") if valid else None,
-            "dynamics_energy": d.get("energy") if valid else None,
-            "dynamics_onset_strength": d.get("onset_strength") if valid else None,
-        }
 
     async def async_set_volume_level(self, volume: float) -> None:
         await self._player("volume", {"percent": round(volume * 100)})

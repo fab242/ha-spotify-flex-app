@@ -6,8 +6,10 @@
   ],
   "config_flow": true,
   "dependencies": [
+    "frontend",
     "http",
-    "media_source"
+    "media_source",
+    "websocket_api"
   ],
   "documentation": "https://github.com/fab242/ha-spotify-flex-app",
   "integration_type": "hub",

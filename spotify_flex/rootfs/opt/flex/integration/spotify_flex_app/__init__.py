@@ -12,14 +12,17 @@ from .client import FlexClient
 from .const import CONF_TOKEN, DOMAIN
 from .coordinator import FlexCoordinator
 from .services import async_setup_services
+from .ws import async_setup_ws
 
 PLATFORMS = [Platform.MEDIA_PLAYER, Platform.SELECT]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the services (the player card is a separate HACS package: fab242/spotify-flex-flow-card)."""
+    """Register the services and the WebSocket commands for the player card (anchor subscription, ping)."""
     async_setup_services(hass)
+    async_setup_ws(hass)
+    # B3.2: hier die mitgelieferte Karte als statischen Pfad bereitstellen (frontend ist schon Abhängigkeit).
     return True
 
 

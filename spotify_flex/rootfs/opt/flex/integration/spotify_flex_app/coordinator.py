@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from datetime import timedelta
+from typing import Callable
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -24,17 +24,19 @@ class FlexCoordinator(DataUpdateCoordinator[dict]):
         self.client = client
         self._stop = asyncio.Event()
         self._ws_task: asyncio.Task | None = None
-        self._dynamics_watch: asyncio.Task | None = None
-        self._dynamics_seen_at = 0.0
         self.sleep_ends = None  # datetime (UTC) when the sleep timer pauses playback
         self.sleep_cancel = None
+        # letzter Uhr-Anker der App (Anchor.as_dict(): track_uri, heard_ms, mono_ns, wall_ms, playing, seq,
+        # offset_ms); heard_ms enthält den Nutzerversatz schon – hier nichts mehr addieren
+        self.anchor: dict | None = None
+        self._anchor_subs: list[Callable[[dict], None]] = []
+        self._dynamics_subs: list[Callable[[dict], None]] = []
+        self._dynamics_sent: bool | None = None       # zuletzt an die App gemeldeter Wunsch
+        self._dynamics_lock = asyncio.Lock()
 
     async def _async_update_data(self) -> dict:
         try:
-            data = await self.client.state()
-            if isinstance(data.get("player"), dict):
-                data["player"] = self._checked_player(data["player"])
-            return data
+            return await self.client.state()
         except FlexAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except FlexError as err:
@@ -42,9 +44,7 @@ class FlexCoordinator(DataUpdateCoordinator[dict]):
 
     def start_push(self) -> None:
         self._ws_task = self.config_entry.async_create_background_task(
-            self.hass, self.client.events(self._on_message, self._stop), f"{DOMAIN}_ws")
-        self._dynamics_watch = self.config_entry.async_create_background_task(
-            self.hass, self._expire_dynamics(), f"{DOMAIN}_dynamics_expiry")
+            self.hass, self.client.events(self._on_message, self._stop, self._on_connect), f"{DOMAIN}_ws")
 
     async def stop_push(self) -> None:
         if self.sleep_cancel:
@@ -53,71 +53,81 @@ class FlexCoordinator(DataUpdateCoordinator[dict]):
         self._stop.set()
         if self._ws_task:
             self._ws_task.cancel()
-        if self._dynamics_watch:
-            self._dynamics_watch.cancel()
+        self._anchor_subs.clear()
+        self._dynamics_subs.clear()
+        if self._dynamics_sent:
+            try:
+                await self.client.set_dynamics(False)
+            except FlexError as err:
+                _LOGGER.debug("dynamics off on unload: %s", err)
 
-    def _checked_player(self, player: dict) -> dict:
-        """Zeitstempel nur aus dieser App und höchstens 1 s alt akzeptieren."""
-        out = dict(player)
-        track = out.get("track")
-        if not isinstance(track, dict):
-            return out
-        track = dict(track)
-        dyn = track.get("dynamics")
-        uri = track.get("uri") or ""
-        expected = uri.rpartition(":")[2] if uri.startswith("spotify:track:") else None
-        ts = (dyn or {}).get("sampled_at_ms") if isinstance(dyn, dict) else None
-        if (isinstance(dyn, dict) and dyn.get("valid") is True and
-                expected is not None and dyn.get("track_id") == expected and
-                out.get("playing") and type(ts) in (int, float) and
-                -500 <= time.time() * 1000 - ts <= 1000):
-            self._dynamics_seen_at = time.monotonic()
-        elif isinstance(dyn, dict):
-            track["dynamics"] = {"track_id": expected, "valid": False}
-        out["track"] = track
-        return out
-
-    async def _expire_dynamics(self) -> None:
-        """WebSocket-Abbruch darf keinen alten Basswert in HA festhalten."""
-        try:
-            while not self._stop.is_set():
-                await asyncio.sleep(0.25)
-                self._invalidate_dynamics_if_stale()
-        except asyncio.CancelledError:
-            pass
-
-    def _invalidate_dynamics_if_stale(self) -> None:
-        if not self.data or not self._dynamics_seen_at or (
-                time.monotonic() - self._dynamics_seen_at <= 1.0):
-            return
-        player = self.player
-        track = player.get("track") or {}
-        dyn = track.get("dynamics") or {}
-        self._dynamics_seen_at = 0.0
-        if dyn.get("valid") is not True:
-            return
-        new_track = dict(track, dynamics={"track_id": dyn.get("track_id"), "valid": False})
-        self.async_set_updated_data(dict(self.data, player=dict(player, track=new_track)))
+    async def _on_connect(self) -> None:
+        """Nach (Wieder-)Verbindung: die App startet mit Dynamik aus – aktuellen Wunsch erneut senden."""
+        self._dynamics_sent = None
+        self._schedule_dynamics_sync()
 
     async def _on_message(self, msg: dict) -> None:
         if not self.data:
             return
         kind, payload = msg.get("type"), msg.get("data")
         if kind == "status" and isinstance(payload, dict):
-            self.async_set_updated_data(dict(self.data, player=self._checked_player(payload)))
+            self.async_set_updated_data(dict(self.data, player=payload))
+        elif kind == "anchor" and isinstance(payload, dict):
+            self.anchor = dict(payload)
+            for cb in list(self._anchor_subs):
+                cb(self.anchor)
+            self.async_update_listeners()          # media_position kommt aus dem Anker
         elif kind == "dynamics" and isinstance(payload, dict):
-            player = self.player
-            track = player.get("track") or {}
-            uri = track.get("uri") or ""
-            if uri.startswith("spotify:track:") and payload.get("track_id") == uri.rpartition(":")[2]:
-                self.async_set_updated_data(dict(self.data, player=self._checked_player(
-                    dict(player, track=dict(track, dynamics=payload)))))
+            # nur an Abonnenten, die Dynamik wollen; nicht als Zustandsattribut
+            for cb in list(self._dynamics_subs):
+                cb(payload)
         elif kind == "speakers" and isinstance(payload, dict):
             new = dict(self.data)
             for key in ("speakers", "groups", "active_group"):
                 if key in payload:
                     new[key] = payload[key]
             self.async_set_updated_data(new)
+
+    # ---- subscriptions (HA-WebSocket, see ws.py)
+    @callback
+    def subscribe_anchor(self, cb: Callable[[dict], None]) -> Callable[[], None]:
+        self._anchor_subs.append(cb)
+
+        @callback
+        def unsub() -> None:
+            if cb in self._anchor_subs:
+                self._anchor_subs.remove(cb)
+        return unsub
+
+    @callback
+    def subscribe_dynamics(self, cb: Callable[[dict], None]) -> Callable[[], None]:
+        """Solange mindestens ein Abo Dynamik will, sendet die App sie (POST /api/dynamics on=true)."""
+        self._dynamics_subs.append(cb)
+        self._schedule_dynamics_sync()
+
+        @callback
+        def unsub() -> None:
+            if cb in self._dynamics_subs:
+                self._dynamics_subs.remove(cb)
+                self._schedule_dynamics_sync()
+        return unsub
+
+    @callback
+    def _schedule_dynamics_sync(self) -> None:
+        if self._stop.is_set():
+            return
+        self.config_entry.async_create_background_task(self.hass, self._sync_dynamics(), f"{DOMAIN}_dynamics")
+
+    async def _sync_dynamics(self) -> None:
+        async with self._dynamics_lock:      # nacheinander, immer den aktuellen Wunsch
+            want = bool(self._dynamics_subs)
+            if want == self._dynamics_sent:
+                return
+            try:
+                await self.client.set_dynamics(want)
+                self._dynamics_sent = want
+            except FlexError as err:
+                _LOGGER.debug("dynamics on=%s: %s", want, err)
 
     # ---- commands (always followed by a fresh state)
     async def command(self, method: str, path: str, body=None) -> dict | None:

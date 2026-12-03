@@ -1,8 +1,11 @@
 /*
  * Spotify Flex Flow – Liedtext und springender Punkt.
  * B3.2: aus spotify-flex-flow-card.js 2.8.8 (fab242/spotify-flex-flow-card, 5eb8929) unverändert herausgelöst.
+ * B3.3: Position nur noch aus dem Uhr-Anker (AnchorSync.position); ohne Anker für den aktuellen Titel der
+ * Rückfall aus dem Zustand. Keine eigene Feinkorrektur mehr (lyrics_offset, ±-Knöpfe, karaoke_delay_ms).
  */
-import { CARD_VERSION, DOMAIN, svg, esc, lsSet } from "./card.js";
+import { CARD_VERSION, DOMAIN, svg, esc } from "./card.js";
+import { localNow } from "./sync.js";
 
 
 const TS = /\[(\d+):(\d+(?:[.,]\d+)?)\]/g;
@@ -108,18 +111,6 @@ export function appLines(raw) {
 /* Methoden von SpotifyFlexFlowCard; spotify-flex-flow-card.js hängt sie per addMethods an. */
 export class LyricsMethods {
 
-  /** Liedtext mit analysierten Wortzeiten? Dann keine Feinkorrektur – die Zeiten stammen aus der Aufnahme selbst. */
-  _exactLyrics() {
-    const L = this._s?.lyrics;
-    return !!L && (L.analysis === "done" || !!(L.lines || []).some((l) => l.exact));
-  }
-
-  _offset() {
-    if (this._exactLyrics()) return 0;
-    if (this._s.offset !== null && this._s.offset !== undefined) return Number(this._s.offset);
-    return Number(this._config.lyrics_offset) || 0;
-  }
-
   /* ------------------------------------------------------------ lyrics */
   _syncLyrics() {
     const a = this._attrs;
@@ -127,7 +118,7 @@ export class LyricsMethods {
     const panelOn = this._s.lyricsOn && !!a.media_title && !surf.classList.contains("no-lyrics");
     this._$(".surface").classList.toggle("lyrics-on", panelOn);
     const bar = this._$(".lyrics-bar");
-    if (bar && !bar.firstChild) bar.innerHTML = this._offsetCtl();
+    if (bar && !bar.firstChild) bar.innerHTML = this._lyricsSrc();
     if (!a.media_title) { this._s.lyrics = null; this._s.lyricsKey = null; this._paintLyrics(); return; }
     const key = `${a.media_title}|${a.media_artist || ""}|${Math.round(a.media_duration || 0)}`;
     if (key === this._s.lyricsKey) return;
@@ -281,8 +272,6 @@ export class LyricsMethods {
       unsure: `Analyse: nur ${L.aligned || 0}/${L.total || 0} Zeilen sicher`,
       unreachable: "Analyse nicht erreichbar" }[L.analysis] || "")
       : L?.custom && L?.text ? "Eigener Text – wird nach dem ersten ganzen Durchlauf angelegt" : "";
-    // Feinkorrektur nur bei zeitcodiertem Liedtext ohne exakte Analyse anbieten.
-    this.shadowRoot.querySelectorAll(".offset").forEach((el) => { el.hidden = !L?.lines?.length || this._exactLyrics(); });
     this.shadowRoot.querySelectorAll(".lsrc").forEach((el) => {
       el.textContent = src; el.classList.toggle("exact", L?.analysis === "done");
       el.title = L?.analysis === "done" ? "Zeilen und Punkt folgen dem analysierten Gesang" : "";
@@ -291,9 +280,13 @@ export class LyricsMethods {
     this._ballLoop();
   }
 
+  /* gehörte Position in ms: aus dem Uhr-Anker der App (enthält Audio-Verzögerung und sync_offset_ms);
+     ohne Anker für den aktuellen Titel aus dem Zustand (player.js/_position) */
   _heardMs() {
-    // gehörte Position = Spotify-Position minus Puffer bis zum Lautsprecher
-    return (this._position() - this._offset()) * 1000;
+    const ms = this._sync?.position(localNow(), this._attrs?.media_content_id || null);
+    if (ms === null || ms === undefined || !Number.isFinite(ms)) return this._position() * 1000;
+    const dur = Number(this._attrs?.media_duration || 0) * 1000;
+    return Math.max(0, dur ? Math.min(ms, dur) : ms);
   }
 
   _lyricTick(force = false) {
@@ -366,8 +359,6 @@ export class LyricsMethods {
       return;
     }
 
-    // ── Delay nur für Ball-Wort-Position (nicht für Zeilenerkennung) ────────
-    const delay = Number(this._config.karaoke_delay_ms ?? 150);
     // Der Punkt bleibt während des ganzen Titels sichtbar: im Vorspiel wartet er auf dem ersten Wort,
     // in Gesangspausen und nach der letzten Zeile auf dem zuletzt gesungenen
     const intro = li < 0;
@@ -383,8 +374,8 @@ export class LyricsMethods {
     const spans = row.querySelectorAll(".w");
     const words = line.words || [];
 
-    // Wort-Index mit Delay
-    const dms = ms - delay;
+    // Wort-Index (ohne eigene Verzögerung – die Position kommt fertig aus dem Anker)
+    const dms = ms;
     let k = 0;
     for (let i = 0; i < words.length; i++) { if (words[i].t <= dms) k = i; else break; }
 
@@ -460,28 +451,17 @@ export class LyricsMethods {
     ball.style.transform = `translate(${x}px, ${y - lift + scroll}px)`;
   }
 
-  _setOffset(delta, absolute = null) {
-    const v = absolute !== null ? absolute : this._offset() + delta;
-    this._s.offset = Math.max(-3, Math.min(3, Math.round(v * 100) / 100));
-    lsSet(this._ls + "fine", this._s.offset);
-    this.shadowRoot.querySelectorAll(".offset-val").forEach((el) => { el.textContent = `${this._s.offset.toFixed(1).replace(".", ",")} s`; });
-    this._lyricTick(true);
-  }
-
   /* lyrics (narrow screens) */
   _openLyrics() {
     const a = this._attrs;
     this._sheet("lyrics", `${this._head(a.media_title || "Liedtext", "lyrics")}
       <div class="sh-sub">${esc([a.media_artist, a.media_album_name].filter(Boolean).join(" · "))}</div>
-      <div class="sh-sub">${this._offsetCtl()}</div>
+      <div class="sh-sub">${this._lyricsSrc()}</div>
       <div class="lyrics-copy big"></div>`, "tall");
     this._paintLyrics();
   }
 
-  _offsetCtl() {
-    return `<span class="lsrc" aria-live="polite"></span><span class="offset" title="Feinkorrektur – die Audio-Verzögerung wird automatisch gemessen">
-      <button class="nb xs" data-a="off-minus" aria-label="Liedtext früher">${svg("minus")}</button>
-      <span class="offset-val">${this._offset().toFixed(1).replace(".", ",")} s</span>
-      <button class="nb xs" data-a="off-plus" aria-label="Liedtext später">${svg("plus")}</button></span>`;
+  _lyricsSrc() {
+    return `<span class="lsrc" aria-live="polite"></span>`;
   }
 }

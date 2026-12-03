@@ -6,8 +6,13 @@
  * B3.2: Hülle, Zustand und Rendern der Bereiche sowie die gemeinsamen Hilfen; die übrigen Methoden
  * liegen in player.js, lyrics.js, speakers.js und library.js und werden in spotify-flex-flow-card.js
  * an die Klasse gehängt.
+ *
+ * B3.3: Position aus dem Uhr-Anker der App (sync.js, WebSocket-Abo der Integration); ein Feinregler
+ * (sync_offset_ms der App). lyrics_offset und karaoke_delay_ms wirken nicht mehr und werden ignoriert.
  */
-const CARD_VERSION = "2.8.8";
+import { AnchorSync } from "./sync.js";
+
+const CARD_VERSION = "3.0.0";
 const DOMAIN = "spotify_flex_app";
 
 const P = {
@@ -122,7 +127,6 @@ const DEFAULTS = {
   depth: "inset",              // inset | raised | flat
   lyrics: true,                // Liedtext beim ersten Öffnen anzeigen
   karaoke_ball: true,          // springender Punkt über dem gesungenen Wort
-  lyrics_offset: 0,            // Sekunden Feinkorrektur – die Audio-Verzögerung misst die App selbst
   cover_flow: true,            // vorheriges/nächstes Cover neben dem aktuellen
   buttons: ["speakers", "like", "queue", "timer", "eq", "history"],
 };
@@ -160,7 +164,7 @@ class SpotifyFlexFlowCard extends HTMLElement {
     if (!/^media_player\./.test(this._config.entity)) throw new Error("entity muss ein media_player sein");
     this._ls = `sfflow:${this._config.entity}:`;
     this._s = {
-      sheet: null, eq: null, eqDrag: null, lyricsOn: lsGet(this._ls + "lyrics", this._config.lyrics !== false), offset: lsGet(this._ls + "fine", null),
+      sheet: null, eq: null, eqDrag: null, lyricsOn: lsGet(this._ls + "lyrics", this._config.lyrics !== false),
       lib: { tab: "playlists", stack: [], view: lsGet(this._ls + "view", "grid"), query: "", find: {}, saved: new Set() },
       liked: null, likedUri: null, lyrics: null, lyricsKey: null, prevArt: null, lastArt: null,
       nextArt: null, queueKey: null, busy: new Set(),
@@ -177,7 +181,33 @@ class SpotifyFlexFlowCard extends HTMLElement {
       // Equalizer-Status für den Button (grün = an); ältere Integration ohne Dienst: still ignorieren
       if (hass.services?.[DOMAIN]?.equalizer) this._resp("equalizer").then((r) => { if (!this._s.eq) this._s.eq = r; this._eqMark(); }).catch(() => {});
     }
+    this._startSync();
     this._update();
+  }
+
+  /* Uhr-Anker abonnieren: einmal je eingehängter Karte – hass-Updates erzeugen kein zweites Abo */
+  _startSync() {
+    if (!this.isConnected || !this._hass) return;
+    if (!this._sync) {
+      this._sync = new AnchorSync(this._hass);
+      this._sync.onAnchor(() => this._frame());
+    }
+    this._sync.hass = this._hass;
+    this._sync.start();
+  }
+
+  /* Neuladen der Integration: am alten Abo kommen keine Anker mehr. Spielt ein Titel länger ohne
+     passenden Anker, einmal neu abonnieren (höchstens alle 30 s). */
+  _syncWatch() {
+    const sync = this._sync;
+    if (!sync?.available || this._st?.state !== "playing" || !this._attrs.media_content_id
+      || sync.anchor?.track_uri === this._attrs.media_content_id) { this._syncMiss = null; return; }
+    const now = performance.now();
+    if (this._syncMiss == null) this._syncMiss = now;
+    if (now - this._syncMiss > 8000 && !(now - (this._syncRefreshed ?? -Infinity) < 30000)) {
+      this._syncRefreshed = now; this._syncMiss = null;
+      sync.refresh();
+    }
   }
 
   getCardSize() { return Math.ceil((this._config?.height || 600) / 50); }
@@ -187,10 +217,12 @@ class SpotifyFlexFlowCard extends HTMLElement {
     if (!this._tick) this._tick = setInterval(() => this._frame(), 250);
     if (this._s?.lyrics?.lines?.length) this._ballLoop();
     this._observe();
+    this._startSync();
   }
 
   disconnectedCallback() {
     clearInterval(this._tick); this._tick = null;
+    this._sync?.stop();
     if (this._raf) { cancelAnimationFrame(this._raf); this._raf = null; }
     this._ro?.disconnect(); this._ro = null;
     if (this._onWin) { window.removeEventListener("resize", this._onWin); this._onWin = null; }
@@ -349,7 +381,6 @@ class SpotifyFlexFlowCard extends HTMLElement {
     surface.classList.toggle("unavailable", st.state === "unavailable");
     const a = st.attributes;
     const playing = st.state === "playing";
-    this._trackSkew();
     const hasMedia = !!a.media_title;
 
     // header
@@ -420,7 +451,7 @@ class SpotifyFlexFlowCard extends HTMLElement {
     if (!this._st || !this.shadowRoot) return;
     const a = this._attrs;
     const dur = Number(a.media_duration || 0);
-    const pos = this._seeking != null ? this._seeking : this._position();
+    const pos = this._seeking != null ? this._seeking : this._heardMs() / 1000;
     const pct = dur ? Math.max(0, Math.min(100, (pos / dur) * 100)) : 0;
     const g = this._$(".groove");
     g.style.setProperty("--p", `${pct}%`);
@@ -432,6 +463,7 @@ class SpotifyFlexFlowCard extends HTMLElement {
       this._$(".timer-badge span").textContent = fmt(left);
     }
     this._lyricTick();
+    this._syncWatch();
   }
 
   /* ------------------------------------- Hintergrund: weichgezeichnetes Cover (wie HOMEii) */
@@ -576,8 +608,6 @@ class SpotifyFlexFlowCard extends HTMLElement {
         return this._eqSend({ preset: p.id }, true);
       }
       case "close": return this._closeSheet();
-      case "off-minus": return this._setOffset(-0.1);
-      case "off-plus": return this._setOffset(0.1);
       // library sheet
       case "tab": this._s.lib.tab = btn.dataset.tab; this._s.lib.stack = []; return this._renderLibrary();
       case "lib-back": this._s.lib.stack.pop(); return this._renderLibrary();
@@ -842,7 +872,6 @@ input[type=range]::-moz-range-thumb { width:20px; height:20px; border:0; border-
   box-shadow:0 2px 5px color-mix(in srgb,var(--acc) 40%,transparent); opacity:0; transition:opacity .2s; pointer-events:none; will-change:transform; }
 .ball.on { opacity:1; }
 .lyrics-bar { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; padding:6px 0 2px; }
-.lyrics-bar .offset { gap:6px; }
 .lyric-line.past { opacity:.55; }
 .lyric-line.current { opacity:1; color:var(--ink-strong); transform:scale(1.035); }
 .lyrics-copy .plain { white-space:pre-line; opacity:.8; }
@@ -900,8 +929,6 @@ input[type=range]::-moz-range-thumb { width:20px; height:20px; border:0; border-
 .sh-title span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sh-title svg { color:var(--acc); width:20px; height:20px; }
 .sh-sub { text-align:center; color:var(--muted); font-size:.85rem; margin:-4px 0 6px; }
-.offset[hidden] { display:none; }
-.offset { display:inline-flex; align-items:center; gap:6px; font-size:.8rem; color:var(--muted); font-variant-numeric:tabular-nums; }
 .lyrics-copy.big { flex:1; text-align:center; font-size:clamp(17px,4.4vw,22px); }
 .lyrics-copy.big .lyric-line { padding:12px 2px 8px; }
 .hint { color:var(--muted); font-size:.82rem; margin:12px 4px 0; }

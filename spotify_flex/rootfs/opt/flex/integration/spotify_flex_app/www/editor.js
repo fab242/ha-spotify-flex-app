@@ -1,6 +1,7 @@
 /*
  * Spotify Flex Flow – visueller Editor der Karte.
  * B3.2: aus spotify-flex-flow-card.js 2.8.8 (fab242/spotify-flex-flow-card, 5eb8929) unverändert herausgelöst.
+ * B3.3: kein Feld mehr für lyrics_offset (der einzige Feinregler ist sync_offset_ms in der App).
  */
 import { BUTTONS, DEFAULTS } from "./card.js";
 
@@ -8,13 +9,12 @@ import { BUTTONS, DEFAULTS } from "./card.js";
 const EDITOR_LABELS = {
   entity: "Player", height: "Höhe", width: "Breite", align: "Ausrichtung", background: "Hintergrund",
   cover_intensity: "Farbstärke des Cover-Hintergrunds", accent: "Akzentfarbe", depth: "Kachel-Optik",
-  lyrics: "Liedtext anzeigen", karaoke_ball: "Springender Punkt im Liedtext", lyrics_offset: "Liedtext-Feinkorrektur",
+  lyrics: "Liedtext anzeigen", karaoke_ball: "Springender Punkt im Liedtext",
   cover_flow: "Vorheriges/nächstes Cover zeigen", buttons: "Knöpfe unter dem Titel",
 };
 const EDITOR_HELP = {
   width: "Anteil der verfügbaren Breite – z. B. 75 % für 3 von 4 Spalten.",
   lyrics: "Gilt beim ersten Öffnen; danach merkt sich jedes Gerät den Liedtext-Knopf.",
-  lyrics_offset: "Nur nötig, wenn der Text dauerhaft zu früh/spät ist – die Verzögerung wird automatisch gemessen.",
   accent: "Farbe für aktive Knöpfe, Fortschritts- und Lautstärkebalken.",
 };
 const opts = (pairs) => ({ select: { mode: "dropdown", options: pairs.map(([value, label]) => ({ value, label })) } });
@@ -34,7 +34,6 @@ const EDITOR_SCHEMA = [
   { type: "expandable", name: "", title: "Liedtext", icon: "mdi:text-box-outline", flatten: true, schema: [
     { name: "lyrics", selector: { boolean: {} } },
     { name: "karaoke_ball", selector: { boolean: {} } },
-    { name: "lyrics_offset", selector: { number: { min: -3, max: 3, step: 0.1, mode: "slider", unit_of_measurement: "s" } } },
   ] },
   { type: "expandable", name: "", title: "Knöpfe & Cover", icon: "mdi:gesture-tap-button", flatten: true, schema: [
     { name: "cover_flow", selector: { boolean: {} } },

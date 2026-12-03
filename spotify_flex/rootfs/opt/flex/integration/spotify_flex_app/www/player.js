@@ -1,32 +1,20 @@
 /*
  * Spotify Flex Flow – Player: Position, Cover-Flow, Lieblingssong, Spulen, Sleep-Timer, Warteschlange.
  * B3.2: aus spotify-flex-flow-card.js 2.8.8 (fab242/spotify-flex-flow-card, 5eb8929) unverändert herausgelöst.
+ * B3.3: _trackSkew (Schätzung aus Zustellzeiten) entfernt; _position() ist nur noch der Rückfall.
  */
 import { svg, esc } from "./card.js";
 
 /* Methoden von SpotifyFlexFlowCard; spotify-flex-flow-card.js hängt sie per addMethods an. */
 export class PlayerMethods {
 
-  /* Uhrabweichung Browser ↔ Home Assistant: aus live beobachteten Positions-Updates
-     (Zustellung dauert nur Millisekunden) – sonst wäre der Liedtext je nach Gerät versetzt. */
-  _trackSkew() {
-    const upd = this._attrs.media_position_updated_at;
-    if (!upd || upd === this._s.lastUpd) return;
-    const first = this._s.lastUpd === undefined;
-    this._s.lastUpd = upd;
-    if (first) return; // Wert beim Laden kann alt sein
-    if (!(Number(this._attrs.media_position) > 0)) return; // Startzeit in der Zukunft (Titelwechsel)
-    const sample = Date.now() - new Date(upd).getTime();
-    if (!Number.isFinite(sample)) return;
-    const arr = (this._s.skews = [...(this._s.skews || []), sample].slice(-12));
-    this._s.skew = Math.min(...arr);
-  }
-
+  /* Rückfall ohne Uhr-Anker (ältere Integration, WebSocket-Fehler, anderer Titel): Position aus dem
+     Zustand, hochgerechnet ab media_position_updated_at. Mit Anker rechnet lyrics.js/_heardMs() aus sync.js. */
   _position() {
     const a = this._attrs;
     let pos = Number(a.media_position || 0);
     if (this._st?.state === "playing" && a.media_position_updated_at) {
-      const el = (Date.now() - (this._s.skew || 0) - new Date(a.media_position_updated_at).getTime()) / 1000;
+      const el = (Date.now() - new Date(a.media_position_updated_at).getTime()) / 1000;
       if (el > 0 && Number.isFinite(el)) pos += el;
     }
     const dur = Number(a.media_duration || 0);

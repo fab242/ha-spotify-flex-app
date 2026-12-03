@@ -5,6 +5,7 @@
  *
  * B3.2: Einstieg (ES-Modul, ohne Build). Die Karte ist auf card.js, player.js, lyrics.js,
  * speakers.js, library.js und editor.js aufgeteilt; Verhalten, Namen und CARD_VERSION unverändert.
+ * B3.3: sync.js (Uhr-Anker per WebSocket-Abo) liefert die Position für Liedtext und Punkt; CARD_VERSION 3.0.0.
  */
 import { CARD_VERSION, SpotifyFlexFlowCard, addMethods } from "./card.js";
 import { PlayerMethods } from "./player.js";

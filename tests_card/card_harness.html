@@ -148,6 +148,36 @@
     states["media_player.spotify_flex_player"].state = "idle";
     for (const k of ["media_title", "media_artist", "media_album_name", "media_content_id", "media_duration", "media_position", "entity_picture"]) delete a[k];
   }
+  // Fake-WebSocket der Integration (B3.3): ping + Anker-Abo. ?noanchor=1 = ältere Integration ohne Abo (Rückfall).
+  // Standard: ein Anker passend zum Zustand (gleiche Position zur gleichen Zeit), damit alle Tests den Anker-Weg gehen.
+  // Tests schieben weitere Anker mit window.__emitAnchor({...}) nach (fehlende Felder vom letzten Anker).
+  window.__subs = [];
+  window.__pings = 0;
+  if (!params.has("noanchor")) {
+    const a = states["media_player.spotify_flex_player"].attributes;
+    window.__lastAnchor = window.__initialAnchor !== undefined ? window.__initialAnchor : (a.media_content_id ? {
+      track_uri: a.media_content_id, heard_ms: Math.round(Number(a.media_position || 0) * 1000), mono_ns: 0,
+      wall_ms: new Date(a.media_position_updated_at).getTime(), playing: states["media_player.spotify_flex_player"].state === "playing",
+      seq: 1, offset_ms: 0 } : null);
+    window.__emitAnchor = (patch) => {
+      const anchor = { ...(window.__lastAnchor || {}), ...patch };
+      window.__lastAnchor = anchor;
+      window.__subs.filter((s) => s.active).forEach((s) => s.cb({ anchor, track_uri: anchor.track_uri }));
+    };
+    hass.connection = {
+      sendMessagePromise: async (msg) => {
+        if (msg.type === "spotify_flex_app/ping") { window.__pings += 1; return { server_ms: Date.now() }; }
+        throw new Error("unknown_command");
+      },
+      subscribeMessage: async (cb, msg) => {
+        if (msg.type !== "spotify_flex_app/subscribe") throw new Error("unknown_command");
+        const sub = { cb, active: true };
+        window.__subs.push(sub);
+        setTimeout(() => sub.active && cb({ anchor: window.__lastAnchor, track_uri: window.__lastAnchor?.track_uri ?? null }), 0);
+        return () => { sub.active = false; };
+      },
+    };
+  }
   if (params.has("cw")) document.getElementById("wrap").style.width = params.get("cw") + "px";
   window.__hass = hass;
   await import("../spotify_flex/rootfs/opt/flex/integration/spotify_flex_app/www/spotify-flex-flow-card.js");

@@ -452,12 +452,16 @@ function viewAnalysis() {
   const errors = (a.last_errors || []).length
     ? `<dl class="kv">${a.last_errors.map((e) => `<dt>${esc(when(e.at))}</dt><dd>${esc(e.track_id)}: ${esc(e.reason)}</dd>`).join("")}</dl>`
     : `<p class="hint">Keine Fehler.</p>`;
+  const m = a.memory || {};
+  const mb = (v) => (v === null || v === undefined ? "–" : `${esc(v)} MB`);
+  const memory = `Prozess ${mb(m.rss_mb)} · anonym ${mb(m.anon_mb)} · Dateicache ${mb(m.file_mb)} (aktiv ${mb(m.active_file_mb)}, inaktiv ${mb(m.inactive_file_mb)})`;
   const rows = (a.diag || []).map((d) => `<tr><td>${esc(d.track_id)}</td><td>${ms(d.latency_ms)}</td><td>${ms(d.label_vs_spotify_ms, true)}</td>
       <td>${ms(d.label_vs_heard_ms, true)}</td>${dev(d)}<td>${ms(d.ahead_ms)}</td><td>${ms(d.tap_age_ms)}</td><td>${esc(d.samples ?? "–")}</td><td>${esc(when(d.at))}</td></tr>`).join("");
   return `<section class="card"><h2>Analyse</h2>
       <dl class="kv"><dt>Zustand</dt><dd>${state}</dd>
         <dt>Wartend</dt><dd>${a.waiting ? esc(a.waiting) : "–"}</dd>
         <dt>Fertig</dt><dd>${esc(a.done)}</dd><dt>Verworfen</dt><dd>${esc(a.dropped)}</dd><dt>Fehlgeschlagen</dt><dd>${esc(a.failed)}</dd>
+        <dt title="Prozess: Hauptprozess der App (VmRSS). Anonym und Dateicache: ganzer Container (cgroup); der Dateicache kann jederzeit freigegeben werden.">Arbeitsspeicher</dt><dd>${memory}</dd>
         <dt>Freier Speicher (Minimum)</dt><dd>${a.min_mem_available_mb == null ? "–" : `${esc(a.min_mem_available_mb)} MB`}</dd>
         <dt>Abzweig-Nachrichten</dt><dd>${esc(a.tap_messages)}</dd></dl></section>
     <section class="card"><h2>Letzte Fehler</h2>${errors}</section>

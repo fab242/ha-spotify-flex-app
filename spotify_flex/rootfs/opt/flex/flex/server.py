@@ -417,9 +417,46 @@ class App:
 
 
 # ---------------------------------------------------------------- web layer
+PROC_STATUS = "/proc/self/status"
+CGROUP_MEMORY_STAT = ("/sys/fs/cgroup/memory.stat",           # cgroup v2
+                      "/sys/fs/cgroup/memory/memory.stat")    # cgroup v1
+_CGROUP_KEYS = {  # Ausgabe -> (Schlüssel cgroup v2, Schlüssel cgroup v1)
+    "anon_mb": ("anon", "total_rss"), "file_mb": ("file", "total_cache"),
+    "active_file_mb": ("active_file", "total_active_file"),
+    "inactive_file_mb": ("inactive_file", "total_inactive_file")}
+
+
+def memory_breakdown(status_path: str = PROC_STATUS, stat_paths: tuple[str, ...] = CGROUP_MEMORY_STAT) -> dict:
+    """Arbeitsspeicher der App in MB: ``rss_mb`` = Hauptprozess (VmRSS), der Rest aus der cgroup des
+    Containers (anonymer Speicher und Dateicache getrennt). Was nicht lesbar ist, bleibt None; wirft nie."""
+    out: dict[str, float | None] = {"rss_mb": None, **dict.fromkeys(_CGROUP_KEYS)}
+    try:
+        with open(status_path, encoding="ascii", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("VmRSS:"):
+                    out["rss_mb"] = round(int(line.split()[1]) / 1024, 1)   # kB
+                    break
+    except (OSError, ValueError, IndexError):
+        pass
+    for version, path in enumerate(stat_paths[:2]):
+        try:
+            with open(path, encoding="ascii", errors="replace") as fh:
+                stat = dict(line.split()[:2] for line in fh if len(line.split()) >= 2)
+        except (OSError, ValueError):
+            continue
+        for key, names in _CGROUP_KEYS.items():
+            try:
+                out[key] = round(int(stat[names[version]]) / 2**20, 1)        # Bytes
+            except (KeyError, ValueError):
+                pass
+        break
+    return out
+
+
 async def analysis_payload(runner, lyricsync) -> dict:
     """Reiter „Analyse“: Zustand der Warteschlange plus Zeitzuordnung der letzten 20 Titel (neueste zuerst),
     je Titel mit der Abweichung der Analyse zu den Quellzeiten (nur Zwischenspeicher, kein neuer Abruf).
+    Dazu die Aufteilung des Arbeitsspeichers (Hauptprozess, anonym, Dateicache).
     Nur Titel-IDs und Zeitwerte, ohne Optionen oder Kontodaten."""
     state = runner.state() if runner is not None else {
         "running": None, "waiting": None, "done": 0, "dropped": 0, "failed": 0,
@@ -434,7 +471,8 @@ async def analysis_payload(runner, lyricsync) -> dict:
         res = runner.track(tid) if runner is not None and hasattr(runner, "track") else None
         recent.append({"track_id": tid, **d, **source_deviation(cache.get(f"spotify:track:{tid}"), res)})
     return {"enabled": runner is not None, **state,
-            "tap_messages": getattr(lyricsync, "tap_messages", 0), "diag": recent}
+            "tap_messages": getattr(lyricsync, "tap_messages", 0), "diag": recent,
+            "memory": memory_breakdown()}
 
 
 def build_app() -> web.Application:

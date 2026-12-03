@@ -454,3 +454,25 @@ def test_analysis_payload_shapes():
     assert data["diag"][1]["src_dev_median_ms"] is None and data["diag"][1]["src_dev_why"] == "no_result"
     off = asyncio.run(server.analysis_payload(None, None))     # Dienst ohne Analyse und ohne LyricSync
     assert off["enabled"] is False and off["diag"] == [] and off["tap_messages"] == 0
+    assert set(data["memory"]) == {"rss_mb", "anon_mb", "file_mb", "active_file_mb", "inactive_file_mb"}
+
+
+MEM = Path(__file__).parent / "fixtures" / "memory"
+
+
+def test_memory_breakdown_cgroup_v2():
+    m = server.memory_breakdown(str(MEM / "status"), (str(MEM / "memory.stat.v2"), str(MEM / "missing")))
+    assert m == {"rss_mb": 90.0, "anon_mb": 100.0, "file_mb": 70.0, "active_file_mb": 20.0, "inactive_file_mb": 50.0}
+
+
+def test_memory_breakdown_falls_back_to_cgroup_v1():
+    m = server.memory_breakdown(str(MEM / "status"), (str(MEM / "missing"), str(MEM / "memory.stat.v1")))
+    assert m == {"rss_mb": 90.0, "anon_mb": 100.0, "file_mb": 70.0, "active_file_mb": 20.0, "inactive_file_mb": 50.0}
+
+
+def test_memory_breakdown_unreadable_values_are_none():
+    nothing = server.memory_breakdown(str(MEM / "missing"), (str(MEM / "missing"), str(MEM / "missing")))
+    assert nothing == dict.fromkeys(["rss_mb", "anon_mb", "file_mb", "active_file_mb", "inactive_file_mb"])
+    broken = server.memory_breakdown(str(MEM / "memory.stat.v2"), (str(MEM / "memory.stat.broken"),))
+    assert broken["rss_mb"] is None and broken["anon_mb"] is None and broken["file_mb"] == 70.0
+    assert broken["active_file_mb"] is None

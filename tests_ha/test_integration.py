@@ -17,6 +17,7 @@ from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from pytest_homeassistant_custom_component.common import mock_component
 
 import custom_components.spotify_flex_app.client  # noqa: E402,F401  (patch target)
+from custom_components.spotify_flex_app.client import FlexError
 
 DOMAIN = "spotify_flex_app"
 
@@ -41,6 +42,7 @@ class FakeApp:
     def __init__(self) -> None:
         self.state = copy.deepcopy(STATE)
         self.calls: list[tuple] = []
+        self.fail_dynamics = 0          # so viele POST /api/dynamics scheitern (App nicht erreichbar)
 
     def _spk(self):
         st = self.state
@@ -82,6 +84,9 @@ class FakeApp:
                     "words": [{"w": "Hallo", "s": 1210, "e": 1500}, {"w": "Welt", "s": 1600, "e": 2100}]}],
                     "text": "", "analysis": "done", "aligned": 1, "total": 1, "exact": True}
         if path == "/api/dynamics" and method == "POST":
+            if self.fail_dynamics:
+                self.fail_dynamics -= 1
+                raise FlexError("Spotify-Flex-App nicht erreichbar (ClientConnectorError).")
             return {"on": bool(body["on"])}
         if path == "/api/lyrics/coverage":
             return {"available": True, "exact": 1, "total": len(body["uris"])}
@@ -544,3 +549,94 @@ async def test_no_dynamics_attributes(hass: HomeAssistant, fake: FakeApp) -> Non
     st = hass.states.get("media_player.spotify_flex_player")
     assert not [k for k in st.attributes if k.startswith("dynamics_")]
     assert st.attributes["beat_bpm"] == 123.4
+
+
+async def test_dynamics_off_only_after_last_subscriber(hass: HomeAssistant, fake: FakeApp, hass_ws_client) -> None:
+    await _setup_via_discovery(hass)
+    client = await hass_ws_client(hass)
+    for sub_id in (1, 2):
+        await client.send_json({"id": sub_id, "type": f"{DOMAIN}/subscribe", "dynamics": True})
+        assert (await client.receive_json())["success"]
+        await client.receive_json()                       # erstes Anker-Ereignis
+    await hass.async_block_till_done()
+    assert _dynamics_calls(fake) == [{"on": True}]
+
+    await client.send_json({"id": 3, "type": "unsubscribe_events", "subscription": 1})
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert _dynamics_calls(fake) == [{"on": True}]       # Abo 2 will noch Dynamik
+
+    await client.send_json({"id": 4, "type": "unsubscribe_events", "subscription": 2})
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert _dynamics_calls(fake) == [{"on": True}, {"on": False}]
+
+
+async def test_dynamics_off_when_connection_closes(hass: HomeAssistant, fake: FakeApp, hass_ws_client) -> None:
+    await _setup_via_discovery(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/subscribe", "dynamics": True})
+    assert (await client.receive_json())["success"]
+    await client.receive_json()
+    await hass.async_block_till_done()
+    assert _dynamics_calls(fake) == [{"on": True}]
+
+    await client.close()                                  # ohne unsubscribe_events
+    for _ in range(20):
+        await hass.async_block_till_done()
+        if len(_dynamics_calls(fake)) == 2:
+            break
+        await asyncio.sleep(0.01)
+    assert _dynamics_calls(fake) == [{"on": True}, {"on": False}]
+
+
+async def test_dynamics_failure_healed_on_next_update(hass: HomeAssistant, fake: FakeApp, hass_ws_client,
+                                                      caplog) -> None:
+    await _setup_via_discovery(hass)
+    coordinator = _coord(hass)
+    fake.fail_dynamics = 1
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/subscribe", "dynamics": True})
+    assert (await client.receive_json())["success"]
+    await client.receive_json()
+    await hass.async_block_till_done()
+    assert _dynamics_calls(fake) == [{"on": True}]       # gescheitert
+    warnings = [r for r in caplog.records if r.levelname == "WARNING" and "Live-Dynamik" in r.getMessage()]
+    assert len(warnings) == 1
+
+    await coordinator.async_refresh()                     # reguläre Aktualisierung heilt
+    await hass.async_block_till_done()
+    assert _dynamics_calls(fake) == [{"on": True}, {"on": True}]
+    await coordinator.async_refresh()                     # danach nichts Doppeltes
+    await hass.async_block_till_done()
+    assert _dynamics_calls(fake) == [{"on": True}, {"on": True}]
+
+
+async def test_paused_anchor_does_not_advance(hass: HomeAssistant, fake: FakeApp) -> None:
+    fake.state["player"].update(playing=False, paused=True)
+    await _setup_via_discovery(hass)
+    coordinator = _coord(hass)
+    t = int(time.time() * 1000)
+    await coordinator._on_message({"type": "anchor", "data": _anchor(3, heard_ms=42000, wall_ms=t - 5000,
+                                                                     playing=False)})
+    await hass.async_block_till_done()
+    st = hass.states.get("media_player.spotify_flex_player")
+    assert st.state == "paused" and st.attributes["media_position"] == 42
+    # später neuer Anker in der Pause: gleiche Position, nur neuer Zeitstempel
+    await coordinator._on_message({"type": "anchor", "data": _anchor(4, heard_ms=42000, wall_ms=t, playing=False)})
+    await hass.async_block_till_done()
+    st = hass.states.get("media_player.spotify_flex_player")
+    assert st.state == "paused" and st.attributes["media_position"] == 42
+
+
+async def test_anchor_without_position_falls_back_to_status(hass: HomeAssistant, fake: FakeApp) -> None:
+    at = int(time.time() * 1000) - 1000
+    fake.state["player"]["track"].update(position_ms=12000, position_at=at)
+    await _setup_via_discovery(hass)
+    st = hass.states.get("media_player.spotify_flex_player")
+    assert st.attributes["media_position"] == 12          # noch kein Anker
+    await _coord(hass)._on_message({"type": "anchor", "data": _anchor(1, heard_ms=None)})
+    await hass.async_block_till_done()
+    st = hass.states.get("media_player.spotify_flex_player")
+    assert st.attributes["media_position"] == 12
+    assert abs(st.attributes["media_position_updated_at"].timestamp() * 1000 - at) < 1

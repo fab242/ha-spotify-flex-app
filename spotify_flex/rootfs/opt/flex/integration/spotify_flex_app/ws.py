@@ -31,6 +31,8 @@ def async_setup_ws(hass: HomeAssistant) -> None:
 
 
 def _coordinator(hass: HomeAssistant):
+    # Bekannte Grenze: ein Abo bleibt am Coordinator, der beim Abonnieren geladen war. Nach einem Neuladen
+    # des Eintrags kommen dort keine Anker mehr; die Karte muss dann neu abonnieren (B3.3).
     entries = hass.config_entries.async_loaded_entries(DOMAIN)
     return entries[0].runtime_data if entries else None
 
@@ -50,8 +52,8 @@ def ws_ping(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
     vol.Required("type"): f"{DOMAIN}/subscribe",
     vol.Optional("dynamics", default=False): bool,
 })
-@websocket_api.async_response
-async def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+@callback
+def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
     coordinator = _coordinator(hass)
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Spotify Flex ist nicht eingerichtet.")

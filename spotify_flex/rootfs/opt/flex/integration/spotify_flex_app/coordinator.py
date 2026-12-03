@@ -33,14 +33,18 @@ class FlexCoordinator(DataUpdateCoordinator[dict]):
         self._dynamics_subs: list[Callable[[dict], None]] = []
         self._dynamics_sent: bool | None = None       # zuletzt an die App gemeldeter Wunsch
         self._dynamics_lock = asyncio.Lock()
+        self._dynamics_failing = False                # letzter Versuch gescheitert (Warnung nur einmal je Ausfall)
 
     async def _async_update_data(self) -> dict:
         try:
-            return await self.client.state()
+            data = await self.client.state()
         except FlexAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except FlexError as err:
             raise UpdateFailed(str(err)) from err
+        if self._dynamics_needs_sync():
+            self._schedule_dynamics_sync()            # Selbstheilung nach gescheitertem POST /api/dynamics
+        return data
 
     def start_push(self) -> None:
         self._ws_task = self.config_entry.async_create_background_task(
@@ -55,15 +59,19 @@ class FlexCoordinator(DataUpdateCoordinator[dict]):
             self._ws_task.cancel()
         self._anchor_subs.clear()
         self._dynamics_subs.clear()
-        if self._dynamics_sent:
-            try:
-                await self.client.set_dynamics(False)
-            except FlexError as err:
-                _LOGGER.debug("dynamics off on unload: %s", err)
+        # unter dem Lock: ein noch wartendes on:true sieht danach _stop und landet nicht nach diesem off
+        async with self._dynamics_lock:
+            if self._dynamics_sent is not False:
+                try:
+                    await self.client.set_dynamics(False)
+                    self._dynamics_sent = False
+                except FlexError as err:
+                    _LOGGER.debug("dynamics off on unload: %s", err)
 
     async def _on_connect(self) -> None:
         """Nach (Wieder-)Verbindung: die App startet mit Dynamik aus – aktuellen Wunsch erneut senden."""
-        self._dynamics_sent = None
+        async with self._dynamics_lock:
+            self._dynamics_sent = None
         self._schedule_dynamics_sync()
 
     async def _on_message(self, msg: dict) -> None:
@@ -118,16 +126,33 @@ class FlexCoordinator(DataUpdateCoordinator[dict]):
             return
         self.config_entry.async_create_background_task(self.hass, self._sync_dynamics(), f"{DOMAIN}_dynamics")
 
+    def _dynamics_needs_sync(self) -> bool:
+        """Wunsch weicht vom zuletzt Bestätigten ab (bei unbekanntem Stand nur, wenn jemand Dynamik will
+        oder der letzte Versuch scheiterte; den Normalfall erledigt _on_connect)."""
+        want = bool(self._dynamics_subs)
+        if want == self._dynamics_sent:
+            return False
+        return want or self._dynamics_sent is not None or self._dynamics_failing
+
     async def _sync_dynamics(self) -> None:
         async with self._dynamics_lock:      # nacheinander, immer den aktuellen Wunsch
+            if self._stop.is_set():
+                return
             want = bool(self._dynamics_subs)
             if want == self._dynamics_sent:
                 return
             try:
                 await self.client.set_dynamics(want)
-                self._dynamics_sent = want
             except FlexError as err:
-                _LOGGER.debug("dynamics on=%s: %s", want, err)
+                if not self._dynamics_failing:
+                    _LOGGER.warning("Spotify Flex: Live-Dynamik %s nicht übernommen (%s); neuer Versuch "
+                                    "bei der nächsten Aktualisierung", "an" if want else "aus", err)
+                self._dynamics_failing = True
+                return
+            self._dynamics_sent = want
+            if self._dynamics_failing:
+                _LOGGER.info("Spotify Flex: Live-Dynamik wieder übernommen (%s)", "an" if want else "aus")
+            self._dynamics_failing = False
 
     # ---- commands (always followed by a fresh state)
     async def command(self, method: str, path: str, body=None) -> dict | None:

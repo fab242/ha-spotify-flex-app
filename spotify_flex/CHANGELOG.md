@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0-b3
+
+- Diagnose: Das Analyseergebnis nennt die nicht gehörten Abschnitte eines Titels (`gaps_ms`); je Titel wird gezählt, wie viel Audio aus welchem Grund nicht mitgeschnitten wurde und ab welcher Stelle die Aufnahme beginnt (`dropped_ms`, `first_recorded_ms`, dazu eine Zeile im Protokoll).
+- Reiter „Analyse“: Arbeitsspeicher aufgeschlüsselt nach Hauptprozess, anonymem Speicher und Dateicache.
+- Ein unvollständig analysierter Titel wird nicht mehr bei jedem Hören komplett neu analysiert, wenn die neue Aufnahme keine offene Zeile abdeckt; ein fehlender Takt wird weiterhin ermittelt.
+
 ## 2.0.0-b2
 
 - Die Liedtext-Analyse läuft jetzt in der App selbst, als Kindprozess mit niedriger Priorität.

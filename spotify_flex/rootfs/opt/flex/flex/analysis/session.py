@@ -150,6 +150,23 @@ class Session:
             return False
         return bool(self.raw_cov[int(min(self.dur, e + 2.0) / COV):].any())
 
+    def gaps_ms(self) -> list[list[int]]:
+        """Nicht gehörte Abschnitte innerhalb der Titellänge, zusammengefasst: [[Anfang ms, Ende ms], …]."""
+        n = max(1, int(np.ceil(self.dur / COV - 1e-9)))
+        cov = self.raw_cov[:n]
+        out: list[list[int]] = []
+        k = 0
+        while k < n:
+            if cov[k]:
+                k += 1
+                continue
+            j = k
+            while j < n and not cov[j]:
+                j += 1
+            out.append([int(round(k * COV * 1000)), int(round(min(self.dur, j * COV) * 1000))])
+            k = j
+        return out
+
     def received_until(self) -> float:
         """Ende des lückenlos empfangenen Audios ab 0 (nur zur Anzeige)."""
         idx = np.argmin(self.raw_cov) if not self.raw_cov.all() else len(self.raw_cov)
@@ -524,6 +541,7 @@ class Session:
             "complete": self.finished and all(l.state in ("done", "failed") for l in sung) and not self._check_due(),
             "pending_check": self._check_due() or self._backup is not None,
             "covered_ms": int(self.received_until() * 1000),
+            "gaps_ms": self.gaps_ms(),   # nicht gehörte Abschnitte (Fehlersuche: wo fehlt Audio?)
             "log": self.log[-40:],
             "untimed": self.untimed, "rough": self.rough if self.untimed else None, "retimed": self.retimed, "check": self.check,
             "beats": self.beats,
@@ -538,7 +556,8 @@ def _record(s: Session) -> dict:
         base = with_beats(None, s.beats, s.track_id)
         base["beats"] = beats_for_capture(None, s.beats, s.duration_ms, s.mapping_revision)
         # Aufnahme-Kennung dazu (der alte Dienst kannte sie aus der Sitzung): ``merge_record`` braucht sie
-        base.update(version=RESULT_VERSION, duration_ms=s.duration_ms, mapping_revision=s.mapping_revision)
+        base.update(version=RESULT_VERSION, duration_ms=s.duration_ms, mapping_revision=s.mapping_revision,
+                    gaps_ms=s.gaps_ms())
         return base
     out = s.result()
     out["version"] = RESULT_VERSION

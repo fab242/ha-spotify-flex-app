@@ -618,3 +618,115 @@ def test_timeout_with_three_threads_is_unchanged_and_short_track_keeps_floor(tmp
         await settle()
         assert "300 s" in r2.state()["last_errors"][0]["reason"]
     asyncio.run(run())
+
+
+# ------------------------------------------------------------- keine erneute Analyse ohne Neues (2.0.0-b3)
+LINES3 = [{"t": 1000, "text": "Ich geh nach Haus"}, {"t": 4600, "text": "und du bleibst hier"},
+          {"t": 7000, "text": "bis morgen früh"}]
+META3 = {"duration_ms": 200000, "lines": LINES3, "mapping_revision": 1}
+
+
+def partial(open_idx=(1,), offset_ms=None, **extra):
+    """Gespeichertes, unvollständiges Ergebnis: Zeilen in ``open_idx`` noch offen, die anderen fertig."""
+    lines = [dict(l, state="open", words=None) if k in open_idx
+             else dict(l, state="done", words=[{"w": "x", "s": l["t"], "e": l["t"] + 100}])
+             for k, l in enumerate(LINES3)]
+    return dict({"track_id": A, "duration_ms": 200000, "mapping_revision": 1, "complete": False,
+                 "aligned": len(LINES3) - len(open_idx), "total": len(LINES3), "version": 2, "lines": lines,
+                 "offset_ms": offset_ms, "beats": dict(result(A)["beats"])}, **extra)
+
+
+def span(a_ms, b_ms):
+    """Ein Stück Audio von a bis b (ms)."""
+    return (a_ms, b"\0" * (int((b_ms - a_ms) * SECOND / 1000) // 4 * 4))
+
+
+def test_covers_open_line_whole_window_needed():
+    stored = partial()                                       # offene Zeile: Fenster 4,6 … 7,0 s
+    assert R.covers_open_line(stored, [span(0, 10000)])
+    assert R.covers_open_line(stored, [span(4000, 5000), span(5000, 7500)])
+    assert not R.covers_open_line(stored, [span(0, 500), span(3500, 6000)])     # endet vor 7,0 s
+    assert not R.covers_open_line(stored, [span(5000, 9000)])                    # beginnt nach 4,6 s
+    assert not R.covers_open_line(stored, [])
+
+
+def test_covers_open_line_tolerates_small_gaps_only():
+    stored = partial()
+    assert R.covers_open_line(stored, [span(4000, 5500), span(5580, 8000)])     # 80 ms Lücke
+    assert not R.covers_open_line(stored, [span(4000, 5500), span(5700, 8000)])  # 200 ms Lücke
+
+
+def test_covers_open_line_applies_stored_offset():
+    stored = partial(offset_ms=3000)                         # Fenster 7,6 … 10,0 s
+    assert not R.covers_open_line(stored, [span(4000, 8000)])
+    assert R.covers_open_line(stored, [span(7000, 11000)])
+    assert R.covers_open_line(dict(stored, offset_ms=None), [span(4000, 8000)])   # ohne Versatz: 4,6 … 7,0 s
+
+
+def test_covers_open_line_without_open_lines_and_at_track_end():
+    assert not R.covers_open_line(partial(open_idx=()), [span(0, 200000)])
+    # unvollständig, aber ohne offene Zeile (z. B. Gegenprobe offen): nicht überspringen
+    none_open = partial(open_idx=(), pending_check=True)
+    assert not R._nothing_new(none_open, {"lines": LINES3, "duration_ms": 200000, "mapping_revision": 1},
+                              [span(0, 200000)])
+    last = partial(open_idx=(2,), duration_ms=9000)          # Fenster 7,0 … 11,0 s, begrenzt auf 9,0 s
+    assert R.covers_open_line(last, [span(6500, 9000)])
+    untimed = partial()
+    untimed["lines"][1]["t"] = None                         # ohne Zeit: nicht prüfbar, lieber analysieren
+    assert R.covers_open_line(untimed, [])
+
+
+def test_unchanged_incomplete_track_is_skipped_without_spawn(tmp_path, caplog):
+    async def run():
+        r, spawn = make(tmp_path)
+        r.store.put(partial())
+        before = r.store.get(A)
+        with caplog.at_level("INFO", logger="flex.analysis"):
+            r.submit(A, META3, [span(0, 500), span(3500, 6000), span(9000, 200000)])
+            await settle()
+        assert not spawn.calls and r.store.get(A) == before
+        st = r.state()
+        assert st["skipped"] == 1 and st["done"] == 0 and st["failed"] == 0 and st["running"] is None
+        assert f"Liedtext-Analyse: {A} übersprungen (Aufnahme deckt keine offene Zeile ab)" in caplog.text
+    asyncio.run(run())
+
+
+def test_capture_covering_an_open_line_is_analysed(tmp_path):
+    async def run():
+        r, spawn = make(tmp_path)
+        r.store.put(partial())
+        r.submit(A, META3, [span(0, 200000)])
+        await settle()
+        meta, _ = parse_fxa1(spawn.procs[0].stdin.data)
+        assert not meta.get("beats_only") and r.state()["skipped"] == 0
+        await r.stop()
+    asyncio.run(run())
+
+
+def test_skip_still_runs_missing_beats(tmp_path):
+    async def run():
+        r, spawn = make(tmp_path)
+        r.store.put(partial(beats=None))
+        r.submit(A, META3, [span(0, 500), span(9000, 200000)])
+        await settle()
+        meta, _ = parse_fxa1(spawn.procs[0].stdin.data)
+        assert meta["beats_only"] is True and r.state()["skipped"] == 0
+        await r.stop()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("stored, meta", [
+    (partial(open_idx=(0, 1)), META3),                                     # kaum getroffen: erneut versuchen
+    (partial(mapping_revision=0), META3),                                  # andere Zeitbasis
+    (partial(duration_ms=210000), META3),                                  # andere Länge
+    (partial(), dict(META3, lines=LINES3[:2] + [{"t": 7000, "text": "anders"}])),   # anderer Text
+])
+def test_changed_or_weak_results_are_still_analysed(tmp_path, stored, meta):
+    async def run():
+        r, spawn = make(tmp_path)
+        r.store.put(stored)
+        r.submit(A, meta, [span(0, 500)])
+        await settle()
+        assert len(spawn.calls) == 1 and r.state()["skipped"] == 0
+        await r.stop()
+    asyncio.run(run())

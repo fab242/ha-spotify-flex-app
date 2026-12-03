@@ -417,6 +417,91 @@ def test_mapping_diagnostics_are_recorded():
 
 
 
+# ------------------------------------------------------------------ verworfenes Audio (Fehlersuche, 2.0.0-b3)
+class BufferingClock(Clock):
+    """Soloist meldet zuerst „buffering“: Position steht auf 0, obwohl schon Audio fließt."""
+    buffering = False
+
+    def __call__(self):
+        st, at = super().__call__()
+        if self.buffering:
+            st["track"]["position"] = 0
+        return st, at
+
+
+def test_buffering_then_playing_jump_is_counted_as_seek_flush(caplog):
+    async def run():
+        clock = BufferingClock(pos=0.0)
+        clock.buffering = True
+        al = FakeRunner()
+        sync = L.LyricSync(None, FakeLyrics(LINES), al, clock)
+        idx = _pump(sync, clock, 0.23, 0)               # 9 Nachrichten bei Position 0 (weniger als 20)
+        clock.buffering = False
+        clock.pos0 += 2000                              # „playing“ meldet die echte Position: Sprung > SEEK_JUMP_MS
+        await _until(lambda: sync.feed.state == "record")
+        idx = _pump(sync, clock, 35, idx)
+        feed = sync.feed
+        assert 180 <= feed.dropped_ms["seek_flush"] <= 240, feed.dropped_ms
+        assert feed.dropped_ms["unstable_flush"] == 0
+        assert feed.first_recorded_ms >= 2000
+        d = sync.diag["AAAAAAAAAAAAAAAAAAAAAA"]
+        assert d["first_recorded_ms"] == feed.first_recorded_ms and 180 <= d["dropped_ms"]["seek_flush"] <= 240
+        assert set(d["dropped_ms"]) == set(L.DROP_REASONS)
+        clock.uri = "spotify:track:BBBBBBBBBBBBBBBBBBBBBB"
+        with caplog.at_level("INFO", logger=L._LOGGER.name):
+            _pump(sync, clock, 0.1, idx)
+        assert len(al.jobs) == 1
+        summary = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Mitschnitt ")]
+        assert len(summary) == 1 and "seek_flush" in summary[0] and "erstes Audio bei" in summary[0], summary
+        assert (await sync.track_detail("AAAAAAAAAAAAAAAAAAAAAA"))["app_mapping"]["dropped_ms"]["seek_flush"] >= 180
+    asyncio.run(run())
+
+
+def test_dropped_audio_is_counted_by_reason(monkeypatch):
+    async def run():
+        clock = Clock(pos=0.0)
+        sync = L.LyricSync(None, FakeLyrics(LINES), FakeRunner(), clock)
+        idx = _pump(sync, clock, 0.5, 0)
+        await _until(lambda: sync.feed.state == "record")
+        feed = sync.feed
+        block = b"\0" * 4410 * 4                                       # 100 ms
+        # alter Block vor einem Seek
+        sync.mark_transport_change()
+        sync.on_audio(idx, block, captured_ns=time.monotonic_ns() - 1_000_000_000)
+        assert round(feed.dropped_ms["stale_block"]) == 100
+        # keine Position (pausiert)
+        clock.paused = True
+        sync.on_audio(idx, block)
+        clock.paused = False
+        assert round(feed.dropped_ms["no_position"]) == 100
+        # Lücke im Abzweig, bevor 20 Positionswerte stabil sind: Puffer verworfen
+        feed.diffs.clear()
+        idx = _pump(sync, clock, 0.1, idx)
+        before = len(feed.buf) / 4 / RATE * 1000
+        _pump(sync, clock, 0.05, idx + 5000)
+        assert abs(feed.dropped_ms["unstable_flush"] - before) < 1
+        # Höchstmenge im Speicher erreicht
+        monkeypatch.setattr(L, "MAX_RECORD_BYTES", feed.piece_bytes)
+        _pump(sync, clock, 1.5, idx + 10000)
+        assert feed.dropped_ms["max_bytes"] > 400
+        assert feed.dropped_ms["seek_flush"] == 0
+    asyncio.run(run())
+
+
+def test_audio_before_track_start_is_counted():
+    async def run():
+        clock = Clock(pos=-800.0)          # Position noch vor dem Titelanfang
+        sync = L.LyricSync(None, FakeLyrics(LINES), FakeRunner(), clock)
+        _pump(sync, clock, 3, 0)
+        feed = sync.feed
+        # die ersten ~0,8 s (minus Vorlauf) liegen vor 0: verworfen bzw. abgeschnitten, nichts anderes
+        assert 650 <= feed.dropped_ms["before_start"] <= 800, feed.dropped_ms
+        assert feed.first_recorded_ms == 0
+        assert sum(v for k, v in feed.dropped_ms.items() if k != "before_start") == 0
+        await asyncio.sleep(0.1)
+    asyncio.run(run())
+
+
 def test_fxt3_capture_time_removes_five_second_fifo_delay():
     """Old PCM must not inherit the Spotify position at the much later FIFO read."""
     async def run():

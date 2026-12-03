@@ -60,6 +60,7 @@ def test_analysis_view_escapes_hostile_server_text():
     evil = "<img onerror=x>"
     payload = {"enabled": True, "running": evil, "waiting": evil, "done": 1, "dropped": 0, "failed": 1,
                "min_mem_available_mb": 500, "tap_messages": 3,
+               "memory": {"rss_mb": evil, "anon_mb": 100.5, "file_mb": None, "active_file_mb": 20.0},
                "last_errors": [{"track_id": evil, "reason": evil, "at": 1}],
                "diag": [{"track_id": evil, "latency_ms": 100, "label_vs_spotify_ms": 5, "label_vs_heard_ms": 6,
                          "src_dev_median_ms": 7, "src_dev_max_abs_ms": 9, "src_matched": 4, "src_dev_why": evil,
@@ -69,3 +70,4 @@ def test_analysis_view_escapes_hostile_server_text():
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout
     assert "&lt;img onerror=x&gt;" in out and "<img" not in out
     assert "+5 ms" in out and "+100 ms" not in out              # Vorzeichen nur bei Abweichungen
+    assert "anonym 100.5 MB" in out and "Dateicache – (aktiv 20 MB, inaktiv –)" in out

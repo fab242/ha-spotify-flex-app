@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.0-b5
+
+- Mitsing-Punkt sitzt auch auf verkleinerten oder vergrößerten Karten auf dem Wort (z. B. card_mod `zoom` oder `transform: scale()`). Vorher lag er bei `zoom:0.6` deutlich über und links neben dem gesungenen Wort.
+
 ## 2.0.0-b4
 
 - Player-Kachel jetzt in der Integration enthalten (Kachel 3.0.0): Home Assistant lädt sie automatisch, eine Dashboard-Ressource ist nicht mehr nötig. Der Kartenname `spotify-flex-flow-card` bleibt.

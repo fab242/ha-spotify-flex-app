@@ -43,6 +43,37 @@ SETUP = """async () => {
 }"""
 
 
+# Viele Zeilen, Text bis zur Mitte gescrollt, Punkt in einer langen Gesangspause (ohne Hüpfer):
+# Abstand Punkt-Mitte zu Wort-Mitte in Bildschirm-Pixeln. Erwartet: waagerecht 0, senkrecht
+# Punkt-Oberkante 13 Layout-Pixel über der Wort-Oberkante (mal Zoom).
+ZOOMED = """async (zoom) => {
+  const card = window.__card;
+  card.style.zoom = zoom === 'scale' ? '' : zoom;
+  card.style.transform = zoom === 'scale' ? 'scale(0.6)' : '';
+  card.style.transformOrigin = '0 0';
+  const z = zoom === 'scale' ? 0.6 : Number(zoom);
+  const w = (s, e) => ({ w: 'Wort', s, e });
+  const raw = [];
+  for (let i = 0; i < 30; i++) { const t = 10000 + i * 6000;
+    raw.push({ t, text: `Eins Zwei Drei${i}`, words: [w(t + 200, t + 700), w(t + 800, t + 1300), w(t + 1400, t + 1900)] }); }
+  const L = { lines: window.__appLines(raw), text: '', analysis: 'done', app: true };
+  card._s.lyrics = L; card._paintLyrics();
+  cancelAnimationFrame(card._raf); card._raf = null;
+  const box = card.shadowRoot.querySelector('.lyrics-panel .lyrics-copy');
+  const li = 15, row = box.querySelectorAll('.lyric-line')[li];
+  box.scrollTop = row.offsetTop - box.clientHeight / 2;
+  box._ballMotion = null;
+  card._placeBall(box, L, li, L.lines[li].t + 4000, false);
+  const ball = box.querySelector('.ball').getBoundingClientRect();
+  const word = row.querySelectorAll('.w')[2].getBoundingClientRect();
+  const out = { scroll: box.scrollTop,
+    dx: (ball.left + ball.width / 2) - (word.left + word.width / 2),
+    dy: (ball.top - word.top) + 13 * z };
+  card.style.zoom = ''; card.style.transform = '';
+  return out;
+}"""
+
+
 def serve():
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(ROOT))
     handler.log_message = lambda *args: None
@@ -89,6 +120,13 @@ async def main():
             moving = [(await ball(ms, True))["y"] for ms in (a, b)]
             check(f"{name}: pausiert ruhig", abs(still[0] - still[1]) < 0.5, still)
             check(f"{name}: spielend hüpft", abs(moving[0] - moving[1]) > 1, moving)
+
+        # ── Punkt sitzt auch senkrecht auf dem Wort: gescrollt, ohne und mit Zoom (card_mod `zoom:0.6`) ──
+        for zoom in ("1", "0.6", "scale"):
+            r = await page.evaluate(ZOOMED, zoom)
+            check(f"senkrecht auf dem Wort (zoom={zoom})", abs(r["dy"]) < 1.5, r)
+            check(f"waagerecht auf dem Wort (zoom={zoom})", abs(r["dx"]) < 1.5, r)
+            check(f"Text gescrollt (zoom={zoom})", r["scroll"] > 100, r)
 
         # ── ältere App: exakte Zeiten liegen 6,2 s hinter den übrigen -> Textreihenfolge bleibt ──
         order = await page.evaluate("""() => window.__appLines([

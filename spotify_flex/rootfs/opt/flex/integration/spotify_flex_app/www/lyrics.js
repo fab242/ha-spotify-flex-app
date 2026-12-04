@@ -369,8 +369,13 @@ export class LyricsMethods {
     const bridging = nextLine && (nextLine.t - (line.end ?? 0)) < 2500;
     const idle = playing && (intro || (ms > (line.end ?? 0) && !bridging));   // wartet hüpfend
 
+    // Bildschirm-Pixel → Layout-Pixel: unter `zoom` oder `transform: scale()` eines Vorfahren (z. B. card_mod)
+    // misst getBoundingClientRect verkleinert, scrollTop und translate rechnen aber unverkleinert
     const br  = box.getBoundingClientRect();
-    const pos = (sp) => { const r = sp.getBoundingClientRect(); return { x: r.left - br.left + box.scrollLeft + r.width / 2, y: r.top - br.top + box.scrollTop }; };
+    const sx  = box.offsetWidth ? br.width / box.offsetWidth : 1;
+    const sy  = box.offsetHeight ? br.height / box.offsetHeight : 1;
+    const pos = (sp) => { const r = sp.getBoundingClientRect();
+      return { x: (r.left - br.left + r.width / 2) / (sx || 1) + box.scrollLeft, y: (r.top - br.top) / (sy || 1) + box.scrollTop }; };
     const spans = row.querySelectorAll(".w");
     const words = line.words || [];
 

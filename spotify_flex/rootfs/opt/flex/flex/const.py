@@ -1,6 +1,6 @@
 """Constants shared by the Spotify Flex app backend."""
 
-VERSION = "2.0.0-b5"
+VERSION = "2.0.0-b6"
 
 API_BASE = "https://api.spotify.com/v1"
 AUTHORIZE_URL = "https://accounts.spotify.com/authorize"
@@ -32,6 +32,7 @@ EQ_CONTROL = "/run/flex/eq.conf"
 INGRESS_PORT = 8099
 GROUPS_FILE = "/data/groups.json"
 API_TOKEN_FILE = "/data/api_token"
+VOLUME_FILE = "/data/flex_volume"   # letzte OwnTone-Gesamtlautstärke (0–100); svc-soloist/run startet Soloist damit
 INTEGRATION_DOMAIN = "spotify_flex_app"
 INTEGRATION_SRC = "/opt/flex/integration/spotify_flex_app"
 HA_CUSTOM_COMPONENTS = "/homeassistant/custom_components"

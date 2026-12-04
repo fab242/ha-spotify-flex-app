@@ -7,6 +7,7 @@
 STATE_DIR="${FLEX_STATE_DIR:-/run/flex}"
 BIN="${SOLOIST_BIN:-/data/soloist/current}"
 OPTIONS="${FLEX_OPTIONS_FILE:-/data/options.json}"
+VOLUME_FILE="${FLEX_VOLUME_FILE:-/data/flex_volume}"
 
 # Optionen direkt aus der Optionsdatei lesen (die Supervisor-API wird dafür nicht gebraucht)
 KEY="$(jq -r '.soloist_api_key // empty' "$OPTIONS" 2>/dev/null || true)"
@@ -45,7 +46,14 @@ EXTRA=()
 # Gefiltert wird nur diese Meldung (Avahi kürzt lange Zeilen, daher das kurze Muster).
 exec > >(grep --line-buffered -v -E 'not fitting in l') 2>&1
 
+# Startlautstärke = letzte OwnTone-Gesamtlautstärke (schreibt der Python-Dienst), damit der Regler in der
+# Spotify-App zur wirklichen Lautstärke passt. Fehlt die Datei oder ist der Inhalt keine Zahl 0..100: 50.
+VOLUME="$(head -c 8 "$VOLUME_FILE" 2>/dev/null | tr -d '[:space:]' || true)"
+case "$VOLUME" in ''|*[!0-9]*) VOLUME=50 ;; esac
+VOLUME=$((10#$VOLUME))
+[ "$VOLUME" -le 100 ] || VOLUME=50
+
 export XDG_RUNTIME_DIR=/run/pw
 date +%s > "$STATE_DIR/soloist.start"
-exec "$BIN" -n "$NAME" -k "$KEY" -i 100 -D /data/soloist/state -C /data/soloist/cache \
+exec "$BIN" -n "$NAME" -k "$KEY" -i "$VOLUME" -D /data/soloist/state -C /data/soloist/cache \
   -z 512 -w 127.0.0.1:8771 -d flex_pipe "${EXTRA[@]}"

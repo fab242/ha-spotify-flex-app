@@ -246,7 +246,8 @@ class Rig:
             await asyncio.sleep(0)
 
         kwargs = {"now": self.clock, "sleep": sleep, "reconnect_delay": 0.05, "command_timeout": 2.0,
-                  "activate_wait": 10.0, "activate_poll": 1.0}
+                  "activate_wait": 10.0, "activate_poll": 1.0,
+                  "volume_file": None, "resync_delay": 0.0}
         kwargs.update(self._kwargs)
         self.client = SoloistClient(self.session, self.owntone, lambda: self.api, lambda: self.name,
                                     ws_url=url, **kwargs)
@@ -563,7 +564,7 @@ def test_commands_fail_clearly_when_not_connected():
     async def go():
         async with aiohttp.ClientSession() as session:
             client = SoloistClient(session, FakeOwnTone(), lambda: None, lambda: "Home Flex",
-                                   ws_url="ws://127.0.0.1:9/")
+                                   ws_url="ws://127.0.0.1:9/", volume_file=None)
             assert client.connected is False and await client.status() is None and client.last_position() is None
             with pytest.raises(SpotifyError) as exc:
                 await client.play("spotify:track:Y")
@@ -600,13 +601,14 @@ def test_announcement_pauses_soloist():
 
 def test_status_volume_comes_from_owntone_not_soloist():
     async def go():
-        rig = Rig([AUTH_ACTIVE, state(volume=100)])  # Soloist meldet seine eigene 100 (-i 100)
+        rig = Rig([AUTH_ACTIVE, state(volume=100)])  # Soloist meldet seine eigene 100
         rig.owntone.player_volume = 35
         async with rig:
             await rig.until(lambda: "playing" in rig.events)
             assert (await rig.client.status())["volume"] == 35
             rig.clock.t += 6.0  # Ruhefenster nach dem Verbinden vorbei
-            await rig.fake.push({"type": "volume_changed", "volume": 100})  # Spotify-Echo, nicht eigener Aufruf
+            # Soloist wurde beim Aktivwerden auf 35 gestellt: 100 ist eine Eingabe in der Spotify-App
+            await rig.fake.push({"type": "volume_changed", "volume": 100})
             await rig.until(lambda: rig.owntone.volumes == [100])
             assert (await rig.client.status())["volume"] == 100
     run(go())
@@ -689,12 +691,13 @@ def test_device_id_none_without_library_login_or_device():
 # ------------------------------------------------------------------ Schlussprüfung: Lautstärke und Statusereignisse
 
 def test_volume_100_after_connect_is_not_mirrored():
-    """Soloist startet mit -i 100: ein volume_changed direkt nach Verbinden/Koppeln darf OwnTone nicht aufdrehen."""
+    """Ein volume_changed direkt nach Verbinden/Koppeln darf OwnTone nicht aufdrehen; danach zählt nur die Änderung."""
     async def go():
         rig = Rig([AUTH_ACTIVE, state(volume=60)])
         rig.owntone.player_volume = 35
         async with rig:
             await rig.until(lambda: "playing" in rig.events)
+            await rig.until(lambda: rig.fake.commands("set_volume"))   # Abgleich nach dem Aktivwerden
             n = rig.events.count("volume")
             rig.clock.t += 4.0  # noch innerhalb von 5 s nach dem Verbinden
             await rig.fake.push({"type": "volume_changed", "volume": 100})
@@ -702,7 +705,7 @@ def test_volume_100_after_connect_is_not_mirrored():
             assert rig.owntone.volumes == []
             rig.clock.t += 2.0  # 6 s nach dem Verbinden: aktive Eingabe aus der Spotify-App
             await rig.fake.push({"type": "volume_changed", "volume": 70})
-            await rig.until(lambda: rig.owntone.volumes == [70])
+            await rig.until(lambda: rig.owntone.volumes == [5])   # 35 + (70 - 100), nicht 70
     run(go())
 
 
@@ -784,4 +787,260 @@ def test_recent_frames_keep_last_raw_messages():
             await rig.until(lambda: rig.client.recent_frames()[-1]["msg"]["type"] == "queue_changed")
             last = rig.client.recent_frames()[-1]["msg"]
             assert last["truncated"] is True and "upcoming" in last["keys"]
+    run(go())
+
+
+# ------------------------------------------------------------------ Lautstärke-Abgleich (2.0.0-b4)
+
+SET_VOLUME = "set_volume"
+
+
+def set_volumes(rig):
+    return [c["volume"] for c in rig.fake.commands(SET_VOLUME)]
+
+
+async def settled(rig, volume):
+    """Verbunden, aktiv, Ruhefenster vorbei; OwnTone steht auf `volume`, Soloist darauf abgeglichen."""
+    await rig.until(lambda: "playing" in rig.events)
+    await rig.until(lambda: set_volumes(rig) == [volume])
+    await rig.until(lambda: rig.client._soloist_volume == volume)
+    rig.clock.t += 10.0   # Ruhe- und Echofenster vorbei
+
+
+def test_out_of_sync_drag_applies_difference_and_resyncs():
+    """Live-Fall: OwnTone 62, Soloist meldet 100, Nutzer zieht auf 94 → OwnTone 56 (nicht 94), Soloist auf 56."""
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await rig.until(lambda: "playing" in rig.events)
+            await rig.until(lambda: set_volumes(rig) == [62])   # Abgleich nach dem Aktivwerden
+            rig.clock.t += 3.0   # Echofenster vorbei, Ruhefenster noch nicht
+            await rig.fake.push({"type": "volume_changed", "volume": 100})
+            await rig.until(lambda: rig.client._soloist_volume == 100)
+            assert rig.owntone.volumes == []
+            rig.clock.t += 3.0   # Ruhefenster vorbei: der Nutzer zieht
+            await rig.fake.push({"type": "volume_changed", "volume": 94})
+            await rig.until(lambda: rig.owntone.volumes == [56])
+            await rig.until(lambda: set_volumes(rig) == [62, 56])   # Regler nachziehen
+            await rig.until(lambda: rig.client._soloist_volume == 56)
+            assert (await rig.client.status())["volume"] == 56
+            n = rig.events.count("volume")
+            await rig.fake.push({"type": "volume_changed", "volume": 56})   # Echo des set_volume
+            await rig.until(lambda: rig.events.count("volume") > n)
+            assert rig.owntone.volumes == [56]
+            rig.clock.t += 3.0   # jetzt abgeglichen: wieder absolut
+            await rig.fake.push({"type": "volume_changed", "volume": 50})
+            await rig.until(lambda: rig.owntone.volumes == [56, 50])
+            assert set_volumes(rig) == [62, 56]
+    run(go())
+
+
+def test_difference_is_clamped():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 10
+        async with rig:
+            await rig.until(lambda: set_volumes(rig) == [10])
+            rig.clock.t += 3.0
+            await rig.fake.push({"type": "volume_changed", "volume": 80})   # im Ruhefenster: nur merken
+            await rig.until(lambda: rig.client._soloist_volume == 80)
+            rig.clock.t += 3.0
+            await rig.fake.push({"type": "volume_changed", "volume": 50})   # −30 von 10
+            await rig.until(lambda: rig.owntone.volumes == [0])
+    run(go())
+
+
+def test_in_sync_drag_applies_absolutely():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await settled(rig, 62)
+            await rig.fake.push({"type": "volume_changed", "volume": 63})   # Abweichung ≤ 2: absolut
+            await rig.until(lambda: rig.owntone.volumes == [63])
+            rig.clock.t += 3.0
+            await rig.fake.push({"type": "volume_changed", "volume": 40})
+            await rig.until(lambda: rig.owntone.volumes == [63, 40])
+            assert set_volumes(rig) == [62]   # kein Nachziehen nötig
+    run(go())
+
+
+def test_own_volume_sends_set_volume_and_echo_is_not_mirrored():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await settled(rig, 62)
+            await rig.client.volume(30)
+            assert rig.owntone.volumes == [30]
+            await rig.until(lambda: set_volumes(rig) == [62, 30])
+            n = rig.events.count("volume")
+            rig.clock.t += 1.0
+            await rig.fake.push({"type": "volume_changed", "volume": 31})   # Echo mit Rundung
+            await rig.until(lambda: rig.events.count("volume") > n)
+            assert rig.owntone.volumes == [30]
+            assert rig.client._soloist_volume == 31
+    run(go())
+
+
+def test_activation_syncs_once():
+    async def go():
+        rig = Rig([{"type": "auth_state", "logged_in": True, "is_active": False, "device_name": "Home Flex"}],
+                  api=FakeApi([[DEVICE]]))
+        rig.owntone.player_volume = 44
+        rig.fake.after["activate"] = [{"type": "device_changed", "is_active": True, "device_name": "Home Flex"}]
+        async with rig:
+            await rig.until(lambda: rig.fake.commands("activate"))
+            await rig.until(lambda: "active" in rig.events)
+            await rig.until(lambda: set_volumes(rig) == [44])
+            for _ in range(20):
+                await asyncio.sleep(0.01)
+            assert set_volumes(rig) == [44]   # activate und device_changed: nur ein set_volume
+            assert rig.owntone.volumes == []   # OwnTone bleibt unberührt
+    run(go())
+
+
+def test_no_sync_without_known_owntone_volume():
+    async def go():
+        async with Rig([AUTH_ACTIVE, TRACK_STATE]) as rig:   # OwnTone meldet keine Lautstärke
+            await rig.until(lambda: "playing" in rig.events)
+            for _ in range(20):
+                await asyncio.sleep(0.01)
+            assert set_volumes(rig) == []
+    run(go())
+
+
+def test_quiet_window_report_updates_soloist_volume_without_mirroring():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await rig.until(lambda: set_volumes(rig) == [62])
+            rig.clock.t += 3.0   # Ruhefenster nach dem Verbinden (5 s)
+            n = rig.events.count("volume")
+            await rig.fake.push({"type": "volume_changed", "volume": 77})
+            await rig.until(lambda: rig.events.count("volume") > n)
+            assert rig.client._soloist_volume == 77
+            assert rig.owntone.volumes == []
+    run(go())
+
+
+def test_playback_state_volume_is_recorded_but_not_stale_after_own_set():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await settled(rig, 62)
+            await rig.fake.push(state(volume=70))   # Soloist-Zustand ohne eigenes set_volume kurz davor
+            await rig.until(lambda: rig.client._soloist_volume == 70)
+            await rig.client.volume(30)
+            await rig.until(lambda: rig.client._soloist_volume == 30)
+            await rig.fake.push(state(volume=70))   # alter Stand direkt nach set_volume: verwerfen
+            await rig.fake.push(state(volume=30))
+            await rig.until(lambda: rig.client._state.get("volume") == 30)
+            assert rig.client._soloist_volume == 30
+    run(go())
+
+
+def test_set_volume_failure_does_not_break_volume(caplog):
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        rig.fake.errors[SET_VOLUME] = "kaputt"
+        async with rig:
+            await rig.until(lambda: rig.fake.commands(SET_VOLUME))
+            rig.clock.t += 10.0
+            with caplog.at_level("DEBUG", logger="flex.soloist_client"):
+                await rig.client.volume(30)   # wirft nicht
+                await rig.until(lambda: len(rig.fake.commands(SET_VOLUME)) == 2)
+                await rig.until(lambda: "set_volume 30" in caplog.text)
+            assert rig.owntone.volumes == [30]
+            assert (await rig.client.status())["volume"] == 30
+            assert rig.client._soloist_volume != 30   # fehlgeschlagen: der gesendete Wert gilt nicht
+            await rig.client.pause()   # andere Befehle laufen weiter
+            assert rig.fake.commands("pause")
+    run(go())
+
+
+def test_set_volume_silent_does_not_block_volume():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE], command_timeout=0.2)
+        rig.owntone.player_volume = 62
+        rig.fake.silent.add(SET_VOLUME)
+        async with rig:
+            await rig.ready()
+            rig.clock.t += 10.0
+            await asyncio.wait_for(rig.client.volume(30), 0.1)   # wartet nicht auf Soloist
+            assert rig.owntone.volumes == [30]
+    run(go())
+
+
+def test_resync_waits_until_drag_rests():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE], resync_delay=1.0)
+        rig.owntone.player_volume = 62
+        async with rig:
+            await rig.until(lambda: set_volumes(rig) == [62])
+            rig.clock.t += 3.0
+            await rig.fake.push({"type": "volume_changed", "volume": 100})
+            await rig.until(lambda: rig.client._soloist_volume == 100)
+            rig.clock.t += 3.0
+            await rig.fake.push({"type": "volume_changed", "volume": 94})
+            await rig.until(lambda: rig.owntone.volumes == [56])
+            await rig.fake.push({"type": "volume_changed", "volume": 90})   # weiter gezogen: weiter relativ
+            await rig.until(lambda: rig.owntone.volumes == [56, 52])
+            for _ in range(10):
+                await asyncio.sleep(0.01)
+            assert set_volumes(rig) == [62]   # während des Ziehens nicht nachziehen
+            rig.clock.t += 1.5
+            await rig.until(lambda: set_volumes(rig) == [62, 52])   # danach einmal mit dem letzten Wert
+    run(go())
+
+
+def test_volume_is_persisted_atomically(tmp_path):
+    from flex.soloist_client import read_saved_volume, write_saved_volume
+
+    path = tmp_path / "flex_volume"
+    assert read_saved_volume(path) is None
+    write_saved_volume(path, 62)
+    assert path.read_text() == "62\n" and read_saved_volume(path) == 62
+    assert not (tmp_path / "flex_volume.tmp").exists()
+    write_saved_volume(path, 150)
+    assert read_saved_volume(path) == 100
+    for bad in ("", "abc", "101", "-1", "4.5", "1000"):
+        path.write_text(bad)
+        assert read_saved_volume(path) is None
+    assert read_saved_volume(None) is None
+
+
+def test_client_saves_owntone_volume(tmp_path):
+    async def go():
+        path = tmp_path / "flex_volume"
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE], volume_file=path)
+        rig.owntone.player_volume = 62
+        async with rig:
+            await settled(rig, 62)
+            assert path.read_text() == "62\n"   # frisch gelesen
+            await rig.client.volume(30)
+            assert path.read_text() == "30\n"   # eigener Aufruf
+            rig.clock.t += 3.0
+            await rig.fake.push({"type": "volume_changed", "volume": 45})
+            await rig.until(lambda: path.read_text() == "45\n")   # gespiegelt
+            rig.owntone.player_volume = 20   # hinter dem Rücken geändert
+            rig.clock.t += 10.0
+            await rig.client.status()
+            assert path.read_text() == "20\n"
+    run(go())
+
+
+def test_unwritable_volume_file_is_ignored(tmp_path):
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE], volume_file=tmp_path / "fehlt" / "flex_volume")
+        rig.owntone.player_volume = 62
+        async with rig:
+            await rig.ready()
+            rig.clock.t += 10.0
+            await rig.client.volume(30)
+            assert rig.owntone.volumes == [30]
     run(go())

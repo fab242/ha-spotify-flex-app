@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0-b6
+
+- Lautstärke: Die Musik wird beim ersten Verstellen in der Spotify-App nicht mehr plötzlich laut. Weicht der Regler in der Spotify-App von der wirklichen Lautstärke ab, wird nur die Änderung übernommen und der Regler danach nachgezogen.
+- Soloist startet mit der zuletzt eingestellten Lautstärke (`/data/flex_volume`, sonst 50) statt mit 100.
+- Regler-Abgleich: Nach dem Aktivwerden und nach Änderungen aus Home Assistant oder der Karte erhält Soloist die echte Lautstärke, damit der Regler in der Spotify-App passt.
+
 ## 2.0.0-b5
 
 - Mitsing-Punkt sitzt auch auf verkleinerten oder vergrößerten Karten auf dem Wort (z. B. card_mod `zoom` oder `transform: scale()`). Vorher lag er bei `zoom:0.6` deutlich über und links neben dem gesungenen Wort.

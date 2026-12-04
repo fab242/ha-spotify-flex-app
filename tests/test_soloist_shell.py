@@ -26,9 +26,11 @@ def env(tmp_path):
     soloist.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{started}"\n')
     for f in (fake_sleep, soloist):
         f.chmod(f.stat().st_mode | stat.S_IXUSR)
-    e = dict(os.environ, FLEX_STATE_DIR=str(state), SOLOIST_BIN=str(soloist),
+    volume = tmp_path / "flex_volume"   # zunächst nicht vorhanden
+    e = dict(os.environ, FLEX_STATE_DIR=str(state), SOLOIST_BIN=str(soloist), FLEX_VOLUME_FILE=str(volume),
              PATH=f"{bindir}:{os.environ['PATH']}")
-    return {"env": e, "state": state, "sleeplog": sleeplog, "started": started, "soloist": soloist}
+    return {"env": e, "state": state, "sleeplog": sleeplog, "started": started, "soloist": soloist,
+            "volume": volume}
 
 
 def finish(env, code, start_age=None):
@@ -96,7 +98,7 @@ def test_run_delay_by_failure_count(env, count, delay):
     res = run(env, fails_value=count)
     assert res.returncode == 0, res.stderr
     assert sleeps(env) == ([delay] if delay else [])
-    assert env["started"].read_text().splitlines() == ["-n", "Home Flex", "-k", "testkey", "-i", "100", "-D",
+    assert env["started"].read_text().splitlines() == ["-n", "Home Flex", "-k", "testkey", "-i", "50", "-D",
                                                   "/data/soloist/state", "-C", "/data/soloist/cache", "-z", "512",
                                                   "-w", "127.0.0.1:8771", "-d", "flex_pipe"]
     assert (env["state"] / "soloist.start").read_text().strip().isdigit()
@@ -176,3 +178,21 @@ def test_run_filters_soloist_mdns_flood(env):
     assert res.returncode == 0, res.stderr
     assert "became active device" in res.stdout
     assert "not fitting" not in res.stdout + res.stderr
+
+
+def started_volume(env):
+    args = env["started"].read_text().splitlines()
+    return args[args.index("-i") + 1]
+
+
+@pytest.mark.parametrize("content,expected", [
+    ("62\n", "62"), ("0", "0"), ("100\n", "100"), ("007\n", "7"),     # gespeicherte Lautstärke
+    (None, "50"), ("", "50"), ("101\n", "50"), ("-5\n", "50"),      # fehlt oder ungültig: 50
+    ("abc\n", "50"), ("99999999999\n", "50"), ("4.5\n", "50"),
+])
+def test_run_initial_volume_from_saved_owntone_volume(env, content, expected):
+    if content is not None:
+        env["volume"].write_text(content)
+    res = run(env)
+    assert res.returncode == 0, res.stderr
+    assert started_volume(env) == expected

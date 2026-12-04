@@ -9,22 +9,30 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from collections import deque
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 import aiohttp
 
 from .api import SpotifyClient, SpotifyError, valid_uri
-from .const import SOLOIST_WS
+from .const import SOLOIST_WS, VOLUME_FILE
 from .receiver import OwnTone
 
 _LOGGER = logging.getLogger("flex.soloist_client")
 
 COMMAND_TIMEOUT = 5.0     # Sekunden auf command_result oder error
-VOLUME_QUIET = 5.0        # Sekunden nach Verbinden, auth_state und eigenem activate: Soloists -i 100 nicht übernehmen
+VOLUME_QUIET = 5.0        # Sekunden nach Verbinden, auth_state und eigenem activate: Soloists Startlautstärke nicht übernehmen
 VOLUME_REFRESH = 5.0      # Sekunden, nach denen die OwnTone-Lautstärke für die Anzeige neu gelesen wird
-ECHO_WINDOW = 2.0         # Sekunden, in denen ein volume_changed als Echo des eigenen Aufrufs gilt
+ECHO_WINDOW = 2.0         # Sekunden, in denen ein volume_changed mit gesendetem Wert als Echo des eigenen set_volume gilt
+ECHO_TOLERANCE = 1        # Prozentpunkte Rundungsabweichung, die beim Echo noch als gleicher Wert zählen
+VOLUME_SYNC_SLACK = 2     # mehr Abweichung zwischen Soloist und OwnTone (Punkte) gilt als „nicht abgeglichen“
+RESYNC_DELAY = 1.5        # Sekunden Ruhe nach der letzten Spotify-Meldung, bevor Soloist nachgezogen wird
+STALE_WINDOW = 3.0        # Sekunden nach eigenem Nachziehen, in denen die Spotify-App noch den alten Reglerstand melden kann
+DRAG_STEP = 5             # so viele Punkte darf ein Schritt aus dem laufenden Ziehen höchstens betragen
+DRAG_WINDOW = 2.0         # Spielraum (s) für das Alter der letzten Eingabe über Nachzieh-Wartezeit und Fenster hinaus
 SEEK_TOLERANCE_MS = 1500  # Abweichung zur Vorhersage, ab der position_sync als Sprung gilt
 ACTIVATE_WAIT = 10.0      # so lange auf das Gerät in der Web-API-Geräteliste warten
 ACTIVATE_POLL = 1.0
@@ -188,6 +196,27 @@ def event_kinds(event: Any, previous: dict | None = None) -> list[str]:
     return []
 
 
+def read_saved_volume(path: str | Path | None) -> int | None:
+    """Gespeicherte Lautstärke lesen; fehlt die Datei oder ist der Inhalt keine Zahl 0–100, kommt None."""
+    if path is None:
+        return None
+    try:
+        text = Path(path).read_text(encoding="ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not text.isdigit() or len(text) > 3 or int(text) > 100:
+        return None
+    return int(text)
+
+
+def write_saved_volume(path: str | Path, percent: int) -> None:
+    """Lautstärke atomar speichern (temporäre Datei, dann umbenennen); OSError geht an den Aufrufer."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(f"{max(0, min(100, int(percent)))}\n", encoding="ascii")
+    os.replace(tmp, path)
+
+
 FRAME_LOG = 20          # so viele Soloist-Nachrichten hält die Diagnoseansicht vor
 FRAME_MAX_BYTES = 16000  # größere Nachrichten werden nur mit ihren Schlüsseln gezeigt
 
@@ -200,7 +229,8 @@ class SoloistClient:
                  ws_url: str = SOLOIST_WS, *, now: Callable[[], float] = time.time,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                  reconnect_delay: float = 2.0, command_timeout: float = COMMAND_TIMEOUT,
-                 activate_wait: float = ACTIVATE_WAIT, activate_poll: float = ACTIVATE_POLL) -> None:
+                 activate_wait: float = ACTIVATE_WAIT, activate_poll: float = ACTIVATE_POLL,
+                 volume_file: str | Path | None = VOLUME_FILE, resync_delay: float = RESYNC_DELAY) -> None:
         self._s = session
         self._owntone = owntone
         self._api = api
@@ -218,7 +248,19 @@ class SoloistClient:
         self._state: dict | None = None
         self._auth: dict | None = None
         self._volume: int | None = None
-        self._own_volume_at = float("-inf")
+        self._volume_file = volume_file             # None: nichts speichern (Tests)
+        self._saved_volume = read_saved_volume(volume_file)
+        self._resync_delay = resync_delay
+        self._soloist_volume: int | None = None     # zuletzt von Soloist gemeldet oder per set_volume gesendet
+        self._sent_volumes: dict[int, float] = {}   # per set_volume gesendeter Wert -> Zeitpunkt (Echo-Erkennung)
+        self._soloist_report_at = float("-inf")     # letzte volume_changed-Meldung aus der Spotify-App
+        self._user_volume: int | None = None        # letzte übernommene Eingabe aus der Spotify-App
+        self._resync_sent_at = float("-inf")        # wann Soloist zuletzt nach Ziehen in der App nachgezogen wurde
+        self._sync_drag = False                     # vorgemerkter Wert stammt aus dem Ziehen in der App
+        self._user_at = float("-inf")               # wann _user_volume übernommen wurde
+        self._sync_target: int | None = None        # an Soloist zu sendender Wert (der jüngste gewinnt)
+        self._sync_wait = False                     # erst senden, wenn die Spotify-Meldungen ruhen
+        self._sync_task: asyncio.Task | None = None
         self._frames: deque[dict] = deque(maxlen=FRAME_LOG)
         self._volume_read_at = float("-inf")   # wann _volume zuletzt aus OwnTone gelesen oder gesetzt wurde
         self._volume_quiet_until = float("-inf")
@@ -245,14 +287,8 @@ class SoloistClient:
         if (self._volume is None or self._now() - self._volume_read_at >= VOLUME_REFRESH) \
                 and self._now() - self._volume_asked >= 3.0:
             self._volume_asked = self._now()
-            started = self._now()
-            try:  # die Anzeige folgt der OwnTone-Gesamtlautstärke (auch bei Änderungen hinter dem Rücken), nie Soloists eigener
-                vol = _number((await self._owntone.player()).get("volume"))
-                if vol is not None and self._volume_read_at <= started:   # kein eigener Aufruf währenddessen
-                    self._volume = max(0, min(100, int(vol)))
-                    self._volume_read_at = self._now()
-            except SpotifyError:
-                pass
+            # die Anzeige folgt der OwnTone-Gesamtlautstärke (auch bei Änderungen hinter dem Rücken), nie Soloists eigener
+            await self._read_owntone_volume()
         if self._state is None:
             # Nicht warten: status() läuft auch im Ereignis-Handler, der die Antwort erst liefert.
             if self.logged_in and self._now() - self._state_asked >= 3.0:
@@ -321,8 +357,9 @@ class SoloistClient:
                 self._pending = None
 
     async def activate(self) -> None:
-        self._volume_quiet_until = self._now() + VOLUME_QUIET   # Soloist meldet danach gern seine eigene 100
+        self._volume_quiet_until = self._now() + VOLUME_QUIET   # Soloist meldet danach gern seine Startlautstärke
         await self._command("activate")
+        self._sync_soloist_after_active()
 
     async def play(self, uri: str, skip_to_uri: str | None = None, position: int | None = None) -> None:
         uri = valid_uri(uri)
@@ -386,10 +423,95 @@ class SoloistClient:
     async def volume(self, percent: int) -> None:
         """Gesamtlautstärke von OwnTone setzen (Soloists eigene Lautstärke wirkt nicht hörbar)."""
         percent = max(0, min(100, int(percent)))
-        self._own_volume_at = self._now()  # vor dem Aufruf: das Echo darf nicht zurückgespiegelt werden
         await self._owntone.master_volume(percent)
-        self._volume = percent  # erst nach erfolgreichem Aufruf
+        self._set_known_volume(percent)  # erst nach erfolgreichem Aufruf
+        self._queue_soloist_volume(percent)  # Regler in der Spotify-App nachziehen (best effort, im Hintergrund)
+
+    # ------------------------------------------------------------ Lautstärke-Abgleich
+    def _set_known_volume(self, percent: int) -> None:
+        """Bekannte OwnTone-Lautstärke merken und für den nächsten Soloist-Start speichern."""
+        self._volume = percent
         self._volume_read_at = self._now()
+        if self._volume_file is None or percent == self._saved_volume:
+            return
+        try:
+            write_saved_volume(self._volume_file, percent)
+            self._saved_volume = percent
+        except OSError as err:
+            _LOGGER.debug("Lautstärke nicht speicherbar (%s): %s", self._volume_file, err)
+
+    async def _read_owntone_volume(self) -> int | None:
+        """OwnTone-Gesamtlautstärke frisch lesen; ein währenddessen gesetzter Wert hat Vorrang."""
+        started = self._now()
+        try:
+            vol = _number((await self._owntone.player()).get("volume"))
+        except SpotifyError:
+            return self._volume
+        if vol is not None and self._volume_read_at <= started:   # kein eigener Aufruf währenddessen
+            self._set_known_volume(max(0, min(100, int(vol))))
+        return self._volume
+
+    def _is_echo(self, percent: int) -> bool:
+        """Meldet Soloist gerade einen Wert, den wir selbst per set_volume gesendet haben?"""
+        now = self._now()
+        self._sent_volumes = {v: t for v, t in self._sent_volumes.items() if now - t < ECHO_WINDOW}
+        return any(abs(v - percent) <= ECHO_TOLERANCE for v in self._sent_volumes)
+
+    def _queue_soloist_volume(self, percent: int, *, wait: bool = False) -> None:
+        """set_volume an Soloist vormerken; ein Hintergrund-Task sendet den jüngsten Wert.
+
+        Nie im Ereignis-Handler auf command_result warten (der liefert die Antwort erst). `wait`: erst
+        senden, wenn die Spotify-App seit RESYNC_DELAY nichts mehr gemeldet hat (nicht mitten im Ziehen).
+        """
+        if not self.connected:
+            return
+        self._sync_target = percent
+        self._sync_wait = self._sync_wait or wait
+        # Nur ein Nachziehen aus dem Ziehen in der Spotify-App erlaubt die Bezugsregel in _mirror_volume;
+        # kommt die Lautstärke von woanders (HA, Karte, Aktivwerden), ist die letzte Eingabe überholt.
+        self._sync_drag = wait
+        if not wait:
+            self._user_volume = None
+        if self._sync_task is None or self._sync_task.done():
+            self._sync_task = asyncio.create_task(self._sync_worker())
+            self._tasks.add(self._sync_task)
+            self._sync_task.add_done_callback(self._tasks.discard)
+
+    async def _sync_worker(self) -> None:
+        while self._sync_target is not None:
+            if self._sync_wait:
+                quiet = self._now() - self._soloist_report_at
+                if quiet < self._resync_delay:
+                    await self._sleep(self._resync_delay - quiet)
+                    continue
+            percent, self._sync_target, self._sync_wait = self._sync_target, None, False
+            # vor dem Senden merken: Echo oder Nutzereingabe können vor command_result eintreffen
+            self._sent_volumes[percent] = self._now()
+            self._resync_sent_at = self._now() if self._sync_drag else float("-inf")
+            before, self._soloist_volume = self._soloist_volume, percent
+            try:
+                await self._command("set_volume", volume=percent)
+            except SpotifyError as err:
+                _LOGGER.debug("set_volume %s an Soloist fehlgeschlagen: %s", percent, err)
+                self._sent_volumes.pop(percent, None)
+                if self._soloist_volume == percent:   # nichts Neueres gemeldet: alter Stand gilt weiter
+                    self._soloist_volume = before
+
+    def _sync_soloist_after_active(self) -> None:
+        """Nach dem Aktivwerden Soloist einmal auf die echte (OwnTone-)Lautstärke stellen."""
+        if not self.connected:
+            return
+
+        async def run() -> None:
+            fresh = self._volume is not None and self._now() - self._volume_read_at < VOLUME_REFRESH
+            percent = self._volume if fresh else await self._read_owntone_volume()
+            # activate und das folgende device_changed: denselben Wert nur einmal senden
+            if percent is not None and percent != self._sync_target and not self._is_echo(percent):
+                self._queue_soloist_volume(percent)
+
+        task = asyncio.create_task(run())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     async def shuffle(self, on: bool) -> None:
         await self._command("set_shuffle", enabled=bool(on))
@@ -413,6 +535,12 @@ class SoloistClient:
                 self._state["is_active"] = bool(msg.get("is_active"))
         elif kind == "playback_state":
             self._state = {k: v for k, v in msg.items() if k != "type"}
+            vol = _number(msg.get("volume"))
+            if vol is not None:
+                vol = max(0, min(100, int(vol)))
+                # kurz nach eigenem set_volume kann der Zustand noch den alten Wert tragen: dann nicht übernehmen
+                if self._is_echo(vol) or not self._sent_volumes:   # _is_echo räumt Abgelaufenes zuerst ab
+                    self._soloist_volume = vol
         elif self._state is not None:
             if kind == "track_changed":
                 self._state["item"] = msg.get("item")
@@ -443,22 +571,48 @@ class SoloistClient:
                                    "speed": 1.0 if status == "playing" else 0.0}
 
     async def _mirror_volume(self, value: Any) -> None:
-        """Lautstärke aus der Spotify-App auf OwnTone übertragen (außer Echo eines eigenen Aufrufs)."""
+        """Lautstärke aus der Spotify-App auf OwnTone übertragen (außer Echo eines eigenen set_volume).
+
+        Stimmen Soloist und OwnTone nicht überein (mehr als VOLUME_SYNC_SLACK Punkte), wird nur die
+        Änderung übertragen statt des absoluten Werts – sonst springt die Musik beim ersten Ziehen laut.
+        """
         if _number(value) is None:
             return
-        percent = max(0, min(100, int(value)))
-        if self._now() - self._own_volume_at < ECHO_WINDOW:
+        new = max(0, min(100, int(value)))
+        if self._is_echo(new):
+            self._soloist_volume = new
             return
+        previous, self._soloist_volume = self._soloist_volume, new   # auch im Ruhefenster festhalten
+        self._soloist_report_at = self._now()
         if self._now() < self._volume_quiet_until:
             return   # kurz nach Verbinden/Koppeln/activate: Soloists Startlautstärke, keine Eingabe des Nutzers
         if _dig(self._state, "is_active") is False or (self._state is None and _dig(self._auth, "is_active") is False):
             return   # inaktives Gerät: die Lautstärke gehört nicht zu dieser Wiedergabe
+        last_user, last_user_at = self._user_volume, self._user_at
+        self._user_volume, self._user_at = new, self._now()
+        # Kurz nach eigenem Nachziehen kann die Spotify-App aus dem laufenden Ziehen noch den alten Reglerstand
+        # melden: ein kleiner Schritt nahe der letzten Eingabe, weit weg vom nachgezogenen Wert. Dann ist die
+        # letzte Eingabe der Bezug (nur die Differenz zählt). Fehlgriffe ergeben so höchstens kleine Änderungen.
+        if last_user is not None and previous is not None \
+                and self._now() - self._resync_sent_at < STALE_WINDOW \
+                and self._now() - last_user_at < STALE_WINDOW + self._resync_delay + DRAG_WINDOW \
+                and abs(new - last_user) <= DRAG_STEP < abs(new - previous):
+            previous = last_user
+        owntone = self._volume
+        if owntone is None or self._now() - self._volume_read_at >= VOLUME_REFRESH:
+            owntone = await self._read_owntone_volume()
+        relative = previous is not None and owntone is not None and abs(previous - owntone) > VOLUME_SYNC_SLACK
+        target = max(0, min(100, owntone + new - previous)) if relative else new
         try:
-            await self._owntone.master_volume(percent)
-            self._volume = percent
-            self._volume_read_at = self._now()
+            await self._owntone.master_volume(target)
         except SpotifyError as err:
             _LOGGER.warning("Lautstärke aus Spotify nicht an OwnTone übertragbar: %s", err)
+            return
+        self._set_known_volume(target)
+        if relative:
+            _LOGGER.debug("Lautstärke nicht abgeglichen (Soloist %s, OwnTone %s): %s -> OwnTone %s",
+                          previous, owntone, new, target)
+            self._queue_soloist_volume(target, wait=True)   # Regler nachziehen, sobald das Ziehen ruht
 
     async def _auto_activate(self) -> None:
         try:
@@ -501,6 +655,9 @@ class SoloistClient:
                 and self._now() - self._state_asked >= 3.0:
             self._state_asked = self._now()
             await self._send_quiet("get_state")
+        if kind in ("auth_state", "device_changed") and msg.get("is_active") \
+                and (kind == "device_changed" or msg.get("logged_in")):
+            self._sync_soloist_after_active()   # Regler in der Spotify-App auf die echte Lautstärke stellen
         if kind == "volume_changed":
             await self._mirror_volume(msg.get("volume"))
         elif kind == "device_changed" and msg.get("is_active") and self._state is None:
@@ -523,6 +680,10 @@ class SoloistClient:
         self._ws, self._lock, self._pending = None, None, None
         self._state, self._auth = None, None
         self._volume, self._device_id, self._device_id_name = None, None, None
+        self._soloist_volume, self._sync_target, self._sync_wait, self._sync_task = None, None, False, None
+        self._user_volume, self._soloist_report_at, self._resync_sent_at = None, float("-inf"), float("-inf")
+        self._sync_drag, self._user_at = False, float("-inf")
+        self._sent_volumes = {}
 
     async def events(self, on_event: Callable[[dict], Awaitable[None]], stop: asyncio.Event) -> None:
         """Dem WebSocket folgen; bei Verbindungsverlust mit Wartezeit neu verbinden, bis `stop` gesetzt ist."""

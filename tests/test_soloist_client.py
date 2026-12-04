@@ -893,6 +893,26 @@ def test_after_resync_new_input_vs_stale_slider(report, expected):
     run(go())
 
 
+def test_volume_from_ha_after_drag_does_not_enable_stale_rule():
+    """Nachprüfung b6: Nach einer alten App-Eingabe (90) setzt HA 40; zieht der Nutzer dann in der App auf 88,
+    zählt das absolut (88), nicht als alter Reglerstand (38)."""
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await resynced_after_drag(rig)
+            await rig.client.volume(40)
+            await rig.until(lambda: set_volumes(rig) == [62, 52, 40])
+            n = rig.events.count("volume")
+            await rig.fake.push({"type": "volume_changed", "volume": 40})   # Echo
+            await rig.until(lambda: rig.events.count("volume") > n)
+            rig.clock.t += 2.5
+            await rig.fake.push({"type": "volume_changed", "volume": 88})
+            await rig.until(lambda: len(rig.owntone.volumes) == 3)
+            assert rig.owntone.volumes == [52, 40, 88]
+    run(go())
+
+
 def test_stale_rule_ends_after_window():
     async def go():
         rig = Rig([AUTH_ACTIVE, TRACK_STATE])

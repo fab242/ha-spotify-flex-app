@@ -29,7 +29,8 @@ VOLUME_REFRESH = 5.0      # Sekunden, nach denen die OwnTone-Lautstärke für di
 ECHO_WINDOW = 2.0         # Sekunden, in denen ein volume_changed mit gesendetem Wert als Echo des eigenen set_volume gilt
 ECHO_TOLERANCE = 1        # Prozentpunkte Rundungsabweichung, die beim Echo noch als gleicher Wert zählen
 VOLUME_SYNC_SLACK = 2     # mehr Abweichung zwischen Soloist und OwnTone (Punkte) gilt als „nicht abgeglichen“
-RESYNC_DELAY = 1.0        # Sekunden Ruhe nach der letzten Spotify-Meldung, bevor Soloist nachgezogen wird
+RESYNC_DELAY = 1.5        # Sekunden Ruhe nach der letzten Spotify-Meldung, bevor Soloist nachgezogen wird
+DRAG_WINDOW = 4.0         # Sekunden nach einer Meldung aus der Spotify-App, in denen weiteres Ziehen dazu gehört
 SEEK_TOLERANCE_MS = 1500  # Abweichung zur Vorhersage, ab der position_sync als Sprung gilt
 ACTIVATE_WAIT = 10.0      # so lange auf das Gerät in der Web-API-Geräteliste warten
 ACTIVATE_POLL = 1.0
@@ -251,6 +252,7 @@ class SoloistClient:
         self._soloist_volume: int | None = None     # zuletzt von Soloist gemeldet oder per set_volume gesendet
         self._sent_volumes: dict[int, float] = {}   # per set_volume gesendeter Wert -> Zeitpunkt (Echo-Erkennung)
         self._soloist_report_at = float("-inf")     # letzte volume_changed-Meldung aus der Spotify-App
+        self._user_volume: int | None = None        # deren Wert (Bezug für weiteres Ziehen)
         self._sync_target: int | None = None        # an Soloist zu sendender Wert (der jüngste gewinnt)
         self._sync_wait = False                     # erst senden, wenn die Spotify-Meldungen ruhen
         self._sync_task: asyncio.Task | None = None
@@ -570,7 +572,13 @@ class SoloistClient:
             self._soloist_volume = new
             return
         previous, self._soloist_volume = self._soloist_volume, new   # auch im Ruhefenster festhalten
-        self._soloist_report_at = self._now()
+        last_user, last_at = self._user_volume, self._soloist_report_at
+        self._user_volume, self._soloist_report_at = new, self._now()
+        # Laufendes Ziehen: Nach dem Nachziehen kann die Spotify-App noch Werte vom alten Reglerstand melden.
+        # Liegt der neue Wert näher an der letzten Meldung als am abgeglichenen Stand, gilt die Meldung als Bezug.
+        if last_user is not None and self._now() - last_at < DRAG_WINDOW \
+                and (previous is None or abs(new - last_user) < abs(new - previous)):
+            previous = last_user
         if self._now() < self._volume_quiet_until:
             return   # kurz nach Verbinden/Koppeln/activate: Soloists Startlautstärke, keine Eingabe des Nutzers
         if _dig(self._state, "is_active") is False or (self._state is None and _dig(self._auth, "is_active") is False):
@@ -658,6 +666,7 @@ class SoloistClient:
         self._state, self._auth = None, None
         self._volume, self._device_id, self._device_id_name = None, None, None
         self._soloist_volume, self._sync_target, self._sync_wait, self._sync_task = None, None, False, None
+        self._user_volume, self._soloist_report_at = None, float("-inf")
         self._sent_volumes = {}
 
     async def events(self, on_event: Callable[[dict], Awaitable[None]], stop: asyncio.Event) -> None:

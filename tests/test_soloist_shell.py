@@ -189,6 +189,7 @@ def started_volume(env):
     ("62\n", "62"), ("0", "0"), ("100\n", "100"), ("007\n", "7"),     # gespeicherte Lautstärke
     (None, "50"), ("", "50"), ("101\n", "50"), ("-5\n", "50"),      # fehlt oder ungültig: 50
     ("abc\n", "50"), ("99999999999\n", "50"), ("4.5\n", "50"),
+    ("000000062\n", "50"), ("0000000000100\n", "50"),   # mehr als 3 Ziffern: ungültig (wie read_saved_volume)
 ])
 def test_run_initial_volume_from_saved_owntone_volume(env, content, expected):
     if content is not None:

@@ -48,9 +48,9 @@ exec > >(grep --line-buffered -v -E 'not fitting in l') 2>&1
 
 # Startlautstärke = letzte OwnTone-Gesamtlautstärke (schreibt der Python-Dienst), damit der Regler in der
 # Spotify-App zur wirklichen Lautstärke passt. Fehlt die Datei oder ist der Inhalt keine Zahl 0..100: 50.
-VOLUME="$(head -c 8 "$VOLUME_FILE" 2>/dev/null | tr -d '[:space:]' || true)"
-case "$VOLUME" in ''|*[!0-9]*) VOLUME=50 ;; esac
-VOLUME=$((10#$VOLUME))
+# Wie read_saved_volume: erste Zeile, 1 bis 3 Ziffern, höchstens 100.
+VOLUME="$(head -n 1 "$VOLUME_FILE" 2>/dev/null | tr -d '[:space:]' || true)"
+case "$VOLUME" in [0-9]|[0-9][0-9]|[0-9][0-9][0-9]) VOLUME=$((10#$VOLUME)) ;; *) VOLUME=50 ;; esac
 [ "$VOLUME" -le 100 ] || VOLUME=50
 
 export XDG_RUNTIME_DIR=/run/pw

@@ -856,8 +856,53 @@ def test_stale_slider_after_resync_still_applies_difference():
             await rig.until(lambda: rig.events.count("volume") > n)
             rig.clock.t += 2.5   # Echofenster vorbei, Ziehen noch nicht lange her
             await rig.fake.push({"type": "volume_changed", "volume": 88})    # alter Reglerstand aus der App
-            await rig.until(lambda: len(rig.owntone.volumes) == 2 or print("vols", rig.owntone.volumes, rig.client._soloist_volume, rig.client._user_volume))
+            await rig.until(lambda: len(rig.owntone.volumes) == 2)
             assert rig.owntone.volumes == [52, 50]
+    run(go())
+
+
+async def resynced_after_drag(rig):
+    """OwnTone 62, Spotify-Regler 100, Nutzer zieht auf 90 → OwnTone 52, Soloist auf 52 nachgezogen (mit Echo)."""
+    await rig.until(lambda: set_volumes(rig) == [62])
+    rig.clock.t += 3.0
+    await rig.fake.push({"type": "volume_changed", "volume": 100})
+    await rig.until(lambda: rig.client._soloist_volume == 100)
+    rig.clock.t += 3.0
+    await rig.fake.push({"type": "volume_changed", "volume": 90})
+    await rig.until(lambda: set_volumes(rig) == [62, 52])
+    n = rig.events.count("volume")
+    await rig.fake.push({"type": "volume_changed", "volume": 52})
+    await rig.until(lambda: rig.events.count("volume") > n)
+    rig.clock.t += 2.5
+
+
+@pytest.mark.parametrize("report,expected", [
+    (72, 72),   # bewusst vom neuen Stand hochgezogen: absolut, nicht leiser (Prüfbefund b6)
+    (50, 50),   # vom neuen Stand weitergezogen: absolut
+    (92, 54),   # alter Reglerstand, kleiner Schritt nach oben: nur Differenz
+])
+def test_after_resync_new_input_vs_stale_slider(report, expected):
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await resynced_after_drag(rig)
+            await rig.fake.push({"type": "volume_changed", "volume": report})
+            await rig.until(lambda: len(rig.owntone.volumes) == 2)
+            assert rig.owntone.volumes == [52, expected]
+    run(go())
+
+
+def test_stale_rule_ends_after_window():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await resynced_after_drag(rig)
+            rig.clock.t += 1.0   # 3,5 s nach dem Nachziehen: der Regler zeigt längst 52
+            await rig.fake.push({"type": "volume_changed", "volume": 88})
+            await rig.until(lambda: len(rig.owntone.volumes) == 2)
+            assert rig.owntone.volumes == [52, 88]
     run(go())
 
 

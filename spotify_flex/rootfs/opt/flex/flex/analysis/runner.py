@@ -148,10 +148,16 @@ class _Job:
     discarded: bool = False                 # zurückgesetzt: Ergebnis nicht speichern
 
 
+# Unter so viel freiem Arbeitsspeicher (MemAvailable) wird die Analyse beendet bzw. nicht gestartet.
+# 1500 MB ließ auf dem Yellow (≈7,8 GB, HA Core + Whisper ≈ 2 GB) zu wenig Spielraum (b7). Wird es enger,
+# beendet der Kernel zuerst den Kindprozess (oom_score_adj 1000), nicht die Wiedergabe.
+MEM_FLOOR_MB = 1000
+
+
 class AnalysisRunner:
     def __init__(self, store: Store, threads: int,
                  spawn: Callable[..., Awaitable[Any]] = asyncio.create_subprocess_exec,
-                 mem_available: Callable[[], int] = read_meminfo_mb, floor_mb: int = 1500, *,
+                 mem_available: Callable[[], int] = read_meminfo_mb, floor_mb: int = MEM_FLOOR_MB, *,
                  model_path: str = MODEL_PATH, poll_s: float = 1.0, kill_grace_s: float = 3.0,
                  max_body_bytes: int = MAX_BODY_BYTES, now: Callable[[], float] = time.monotonic) -> None:
         self.store = store

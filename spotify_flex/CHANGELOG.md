@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.0-b7
+
+- Liedtext-Analyse: Die Speichergrenze sinkt von 1500 auf 1000 MB freien Arbeitsspeicher. Auf dem HA Yellow wurde die Analyse mit 1500 MB oft abgebrochen (zuletzt bei 1400–1498 MB frei). Wird der Speicher wirklich knapp, beendet das System zuerst die Analyse, nicht die Wiedergabe.
+
 ## 2.0.0-b6
 
 - Lautstärke: Die Musik wird beim ersten Verstellen in der Spotify-App nicht mehr plötzlich laut. Weicht der Regler in der Spotify-App von der wirklichen Lautstärke ab, wird nur die Änderung übernommen und der Regler danach nachgezogen.

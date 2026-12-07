@@ -1,5 +1,6 @@
 """Warteschlange der Analyse (B2.3): ein laufender, ein wartender Auftrag; Kindprozess mit Grenzen."""
 import asyncio
+import inspect
 import json
 import sys
 
@@ -222,13 +223,22 @@ def test_memory_floor_kills_child(tmp_path):
         r.submit(A, META, pieces())
         await settle()
         assert not spawn.procs[0].terminated
-        mem[0] = 1400                                                   # unter 1500 MB
+        mem[0] = 1400                                                   # über 1000 MB: läuft weiter (b7)
+        await settle()
+        assert not spawn.procs[0].terminated
+        mem[0] = 950                                                    # unter 1000 MB
         await settle()
         assert spawn.procs[0].terminated
         st = r.state()
-        assert st["failed"] == 1 and "Speicher" in st["last_errors"][0]["reason"]
-        assert st["min_mem_available_mb"] == 1400 and st["running"] is None
+        assert st["failed"] == 1 and "Grenze 1000 MB" in st["last_errors"][0]["reason"]
+        assert st["min_mem_available_mb"] == 950 and st["running"] is None
     asyncio.run(run())
+
+
+def test_default_memory_floor_is_1000_mb():
+    """b7: Auf dem Yellow (≈7,8 GB) blieb mit 1500 MB zu wenig Spielraum; der Kindprozess hat oom_score_adj 1000."""
+    assert R.MEM_FLOOR_MB == 1000
+    assert inspect.signature(R.AnalysisRunner).parameters["floor_mb"].default == R.MEM_FLOOR_MB
 
 
 def test_timeout_kills_child(tmp_path):
@@ -481,7 +491,7 @@ def _pending_tasks():
 
 def test_low_memory_before_start_fails_without_spawn(tmp_path):
     async def run():
-        r, spawn = make(tmp_path, mem_available=lambda: 1400)
+        r, spawn = make(tmp_path, mem_available=lambda: 950)   # unter MEM_FLOOR_MB
         r.submit(A, META, pieces())
         await settle()
         assert not spawn.calls

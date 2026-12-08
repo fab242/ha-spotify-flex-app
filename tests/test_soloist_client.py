@@ -1001,6 +1001,42 @@ def test_no_sync_without_known_owntone_volume():
     run(go())
 
 
+def test_playback_start_volume_report_is_not_mirrored_and_slider_resynced():
+    """Live-Fall b9: Spotify meldet beim Wiedergabestart die gemerkte Lautstärke (100) → OwnTone bleibt,
+    der Regler in der Spotify-App wird auf die echte Lautstärke (62) nachgezogen."""
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await settled(rig, 62)
+            await rig.fake.push({"type": "playback_changed", "status": "paused"})
+            await rig.until(lambda: rig.client._state.get("status") == "paused")
+            rig.clock.t += 20.0
+            await rig.fake.push({"type": "playback_changed", "status": "buffering"})
+            await rig.fake.push({"type": "playback_changed", "status": "playing"})
+            await rig.fake.push({"type": "volume_changed", "volume": 100})
+            await rig.until(lambda: set_volumes(rig) == [62, 62])   # Regler auf die echte Lautstärke
+            assert rig.owntone.volumes == []
+    run(go())
+
+
+def test_drag_after_playback_start_window_is_applied():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await settled(rig, 62)
+            await rig.fake.push({"type": "playback_changed", "status": "paused"})
+            await rig.until(lambda: rig.client._state.get("status") == "paused")
+            rig.clock.t += 20.0
+            await rig.fake.push({"type": "playback_changed", "status": "playing"})
+            await rig.until(lambda: rig.client._state.get("status") == "playing")
+            rig.clock.t += 4.0   # Startfenster (3 s) vorbei: der Nutzer zieht
+            await rig.fake.push({"type": "volume_changed", "volume": 50})
+            await rig.until(lambda: rig.owntone.volumes == [50])
+    run(go())
+
+
 def test_quiet_window_report_updates_soloist_volume_without_mirroring():
     async def go():
         rig = Rig([AUTH_ACTIVE, TRACK_STATE])

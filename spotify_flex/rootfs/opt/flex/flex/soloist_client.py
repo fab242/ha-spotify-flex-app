@@ -25,6 +25,7 @@ _LOGGER = logging.getLogger("flex.soloist_client")
 
 COMMAND_TIMEOUT = 5.0     # Sekunden auf command_result oder error
 VOLUME_QUIET = 5.0        # Sekunden nach Verbinden, auth_state und eigenem activate: Soloists Startlautstärke nicht übernehmen
+START_QUIET = 3.0         # Sekunden nach Wiedergabestart: Spotify schickt die in der App gemerkte Lautstärke (b9)
 VOLUME_REFRESH = 5.0      # Sekunden, nach denen die OwnTone-Lautstärke für die Anzeige neu gelesen wird
 ECHO_WINDOW = 2.0         # Sekunden, in denen ein volume_changed mit gesendetem Wert als Echo des eigenen set_volume gilt
 ECHO_TOLERANCE = 1        # Prozentpunkte Rundungsabweichung, die beim Echo noch als gleicher Wert zählen
@@ -264,6 +265,7 @@ class SoloistClient:
         self._frames: deque[dict] = deque(maxlen=FRAME_LOG)
         self._volume_read_at = float("-inf")   # wann _volume zuletzt aus OwnTone gelesen oder gesetzt wurde
         self._volume_quiet_until = float("-inf")
+        self._start_quiet_until = float("-inf")     # Teil des Ruhefensters nach einem Wiedergabestart
         self._activated = False
         self._state_asked = float("-inf")
         self._volume_asked = float("-inf")
@@ -457,7 +459,7 @@ class SoloistClient:
         self._sent_volumes = {v: t for v, t in self._sent_volumes.items() if now - t < ECHO_WINDOW}
         return any(abs(v - percent) <= ECHO_TOLERANCE for v in self._sent_volumes)
 
-    def _queue_soloist_volume(self, percent: int, *, wait: bool = False) -> None:
+    def _queue_soloist_volume(self, percent: int, *, wait: bool = False, drag: bool | None = None) -> None:
         """set_volume an Soloist vormerken; ein Hintergrund-Task sendet den jüngsten Wert.
 
         Nie im Ereignis-Handler auf command_result warten (der liefert die Antwort erst). `wait`: erst
@@ -469,8 +471,8 @@ class SoloistClient:
         self._sync_wait = self._sync_wait or wait
         # Nur ein Nachziehen aus dem Ziehen in der Spotify-App erlaubt die Bezugsregel in _mirror_volume;
         # kommt die Lautstärke von woanders (HA, Karte, Aktivwerden), ist die letzte Eingabe überholt.
-        self._sync_drag = wait
-        if not wait:
+        self._sync_drag = wait if drag is None else drag
+        if not self._sync_drag:
             self._user_volume = None
         if self._sync_task is None or self._sync_task.done():
             self._sync_task = asyncio.create_task(self._sync_worker())
@@ -585,7 +587,16 @@ class SoloistClient:
         previous, self._soloist_volume = self._soloist_volume, new   # auch im Ruhefenster festhalten
         self._soloist_report_at = self._now()
         if self._now() < self._volume_quiet_until:
-            return   # kurz nach Verbinden/Koppeln/activate: Soloists Startlautstärke, keine Eingabe des Nutzers
+            # kurz nach Verbinden/Koppeln/activate: Soloists Startlautstärke, keine Eingabe des Nutzers.
+            # Nach einem Wiedergabestart schickt Spotify die in der App gemerkte Lautstärke (oft 100): nicht
+            # übernehmen, sondern den Regler auf die echte Lautstärke stellen, sobald Spotify Ruhe gibt.
+            if self._now() < self._start_quiet_until:
+                owntone = self._volume
+                if owntone is None or self._now() - self._volume_read_at >= VOLUME_REFRESH:
+                    owntone = await self._read_owntone_volume()
+                if owntone is not None and abs(new - owntone) > VOLUME_SYNC_SLACK:
+                    self._queue_soloist_volume(owntone, wait=True, drag=False)
+            return
         if _dig(self._state, "is_active") is False or (self._state is None and _dig(self._auth, "is_active") is False):
             return   # inaktives Gerät: die Lautstärke gehört nicht zu dieser Wiedergabe
         last_user, last_user_at = self._user_volume, self._user_at
@@ -650,6 +661,11 @@ class SoloistClient:
         kinds = event_kinds(msg, self._state)
         if kind == "auth_state":
             self._volume_quiet_until = self._now() + VOLUME_QUIET
+        if kind == "playback_changed" and msg.get("status") in ("buffering", "playing") \
+                and _dig(self._state, "status") not in ("buffering", "playing"):
+            # Wiedergabestart: die folgende Lautstärkemeldung ist Spotifys gemerkter Wert, keine Eingabe
+            self._start_quiet_until = self._now() + START_QUIET
+            self._volume_quiet_until = max(self._volume_quiet_until, self._start_quiet_until)
         self._apply(msg)
         if kind == "playback_changed" and msg.get("status") in ("playing", "paused") \
                 and self._now() - self._state_asked >= 3.0:

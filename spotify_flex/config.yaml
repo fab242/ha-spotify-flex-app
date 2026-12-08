@@ -1,6 +1,6 @@
 {
   "name": "Spotify Flex",
-  "version": "2.0.0-b8",
+  "version": "2.0.0-b9",
   "slug": "spotify_flex",
   "description": "Eigenständiger Spotify-Player mit Connect-Empfänger und AirPlay-Ausgabe an HomePods",
   "url": "https://github.com/fab242/ha-spotify-flex-app",

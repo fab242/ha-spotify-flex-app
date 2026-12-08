@@ -266,6 +266,7 @@ class SoloistClient:
         self._volume_read_at = float("-inf")   # wann _volume zuletzt aus OwnTone gelesen oder gesetzt wurde
         self._volume_quiet_until = float("-inf")
         self._start_quiet_until = float("-inf")     # Teil des Ruhefensters nach einem Wiedergabestart
+        self._start_pending = False                 # Start begann mit buffering, playing steht noch aus
         self._activated = False
         self._state_asked = float("-inf")
         self._volume_asked = float("-inf")
@@ -661,11 +662,17 @@ class SoloistClient:
         kinds = event_kinds(msg, self._state)
         if kind == "auth_state":
             self._volume_quiet_until = self._now() + VOLUME_QUIET
-        if kind == "playback_changed" and msg.get("status") in ("buffering", "playing") \
-                and _dig(self._state, "status") not in ("buffering", "playing"):
-            # Wiedergabestart: die folgende Lautstärkemeldung ist Spotifys gemerkter Wert, keine Eingabe
-            self._start_quiet_until = self._now() + START_QUIET
-            self._volume_quiet_until = max(self._volume_quiet_until, self._start_quiet_until)
+        if kind == "playback_changed":
+            status, before = msg.get("status"), _dig(self._state, "status")
+            # Wiedergabestart (nicht Titelwechsel während des Spielens): die folgende Lautstärkemeldung ist
+            # Spotifys gemerkter Wert, keine Eingabe. Startet es mit buffering, gilt das Fenster beim
+            # folgenden playing erneut – Puffern kann länger dauern als das Fenster.
+            starting = (status in ("buffering", "playing") and before not in ("buffering", "playing")) \
+                or (status == "playing" and before == "buffering" and self._start_pending)
+            self._start_pending = status == "buffering" and (starting or self._start_pending)
+            if starting:
+                self._start_quiet_until = self._now() + START_QUIET
+                self._volume_quiet_until = max(self._volume_quiet_until, self._start_quiet_until)
         self._apply(msg)
         if kind == "playback_changed" and msg.get("status") in ("playing", "paused") \
                 and self._now() - self._state_asked >= 3.0:

@@ -45,7 +45,7 @@ Die Integration spricht nur lokal mit der App (127.0.0.1, mit eigenem Token).
 
 Die Kachel **Spotify Flex Flow** steckt ab 2.0.0-b4 in der Integration und wird mit ihr geladen: Es ist weder eine Dashboard-Ressource noch ein eigener HACS-Eintrag nötig (ein früher installiertes HACS-Paket `spotify-flex-flow-card` kann entfernt werden). Alle Einstellungen gibt es im visuellen Editor der Karte. Liegen Liedtext und Ton hörbar auseinander, gibt es genau einen Feinregler: die App-Option *Versatz Ton und Anzeige (ms)* (`sync_offset_ms`) unter *Konfiguration*. Positiv = Liedtext und Punkt früher, negativ = später.
 
-Soll die Karte kleiner erscheinen, die Kartenoption **Zoom** (`zoom`, z. B. `0.6`) nutzen statt card_mod `:host { zoom: … }`. Den card_mod-Stil verliert die Karte beim Neuaufbau zeitweise; dann wird sie groß und einspaltig.
+Soll die Karte kleiner erscheinen, die Kartenoption **Zoom** (`zoom`, z. B. `0.6`) nutzen statt card_mod `:host { zoom: … }`. Den card_mod-Stil verliert die Karte beim Neuaufbau zeitweise; dann wird sie groß und einspaltig. Beim Umstieg den card_mod-Zoom entfernen (auch an einem umgebenden Stapel), sonst verkleinert sich die Karte doppelt.
 
 ### Liedtext exakt (Liedtext-Analyse)
 

@@ -7,13 +7,14 @@ import { BUTTONS, DEFAULTS } from "./card.js";
 
 /* ------------------------------------------------------------ visueller Editor */
 const EDITOR_LABELS = {
-  entity: "Player", height: "Höhe", width: "Breite", align: "Ausrichtung", background: "Hintergrund",
+  entity: "Player", height: "Höhe", width: "Breite", zoom: "Zoom", align: "Ausrichtung", background: "Hintergrund",
   cover_intensity: "Farbstärke des Cover-Hintergrunds", accent: "Akzentfarbe", depth: "Kachel-Optik",
   lyrics: "Liedtext anzeigen", karaoke_ball: "Springender Punkt im Liedtext",
   cover_flow: "Vorheriges/nächstes Cover zeigen", buttons: "Knöpfe unter dem Titel",
 };
 const EDITOR_HELP = {
   width: "Anteil der verfügbaren Breite – z. B. 75 % für 3 von 4 Spalten.",
+  zoom: "Verkleinert die ganze Karte, z. B. 0,6. Ersetzt card_mod „:host { zoom }“ und bleibt beim Neuaufbau erhalten.",
   lyrics: "Gilt beim ersten Öffnen; danach merkt sich jedes Gerät den Liedtext-Knopf.",
   accent: "Farbe für aktive Knöpfe, Fortschritts- und Lautstärkebalken.",
 };
@@ -24,6 +25,7 @@ const EDITOR_SCHEMA = [
     { name: "height", selector: { number: { min: 360, max: 1000, step: 10, mode: "box", unit_of_measurement: "px" } } },
     { name: "width", selector: { number: { min: 30, max: 100, step: 5, mode: "slider", unit_of_measurement: "%" } } },
   ] },
+  { name: "zoom", selector: { number: { min: 0.3, max: 1.5, step: 0.05, mode: "box" } } },
   { name: "align", selector: opts([["left", "Links"], ["center", "Mittig"], ["right", "Rechts"]]) },
   { type: "expandable", name: "", title: "Aussehen", icon: "mdi:palette-outline", flatten: true, schema: [
     { name: "background", selector: opts([["cover", "Weichgezeichnetes Cover"], ["split", "Cover oben, helle Bedienleiste"], ["plain", "Weiß"]]) },

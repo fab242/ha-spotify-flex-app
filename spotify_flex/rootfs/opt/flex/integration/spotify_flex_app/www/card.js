@@ -12,7 +12,7 @@
  */
 import { AnchorSync } from "./sync.js";
 
-const CARD_VERSION = "3.0.0";
+const CARD_VERSION = "3.1.0";
 const DOMAIN = "spotify_flex_app";
 
 const P = {
@@ -120,6 +120,7 @@ const DEFAULTS = {
   entity: "media_player.spotify_flex_player",
   height: 600,
   width: 100,                  // % der verfügbaren Breite
+  zoom: 1,                     // Verkleinern/Vergrößern der ganzen Karte (0.3 … 1.5); ersetzt card_mod `:host { zoom }`
   align: "center",             // left | center | right
   background: "cover",         // cover = weichgezeichnetes Cover, split = Cover oben + helle Bedienleiste, plain = weiß
   cover_intensity: "strong",   // subtle | normal | strong
@@ -555,6 +556,11 @@ class SpotifyFlexFlowCard extends HTMLElement {
     this.style.setProperty("--card-w", `${w}%`);
     this.style.setProperty("--card-ml", c.align === "left" ? "0" : "auto");
     this.style.setProperty("--card-mr", c.align === "right" ? "0" : "auto");
+    // Zoom direkt am Host: übersteht jeden Neuaufbau des Shadow-DOM (card_mod-Stile gingen dabei zeitweise
+    // verloren → große, einspaltige Ansicht, Punkt beim Umbau neben der Zeile). Breite und Punkt rechnen in
+    // Layout-Pixeln (clientWidth bzw. Verhältnis in _placeBall), der Zoom wirkt also überall richtig.
+    const z = Number(c.zoom);
+    this.style.zoom = Number.isFinite(z) && z > 0 && z !== 1 ? String(Math.max(0.3, Math.min(1.5, z))) : "";
     this.style.setProperty("--art-sat", { subtle: "1.2", normal: "1.8", strong: "2.6" }[c.cover_intensity] || "2.6");
     ["inset", "raised", "flat"].forEach((d) => this.classList.toggle(`depth-${d}`, (c.depth || "inset") === d));
     this.classList.toggle("bg-split", c.background === "split");

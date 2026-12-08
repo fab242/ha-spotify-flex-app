@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.0-b8
+
+- Karte 3.1.0: neue Kartenoption `zoom` (0,3–1,5, z. B. `zoom: 0.6`). Die Karte verkleinert sich damit selbst. Bisher ging ein card_mod-Stil `:host { zoom: … }` beim Neuaufbau der Karte zeitweise verloren: Die Karte wurde dann groß und einspaltig, und der Punkt landete beim Umbau eine Zeile daneben. Wer card_mod nur für den Zoom nutzt, stellt auf die Option um.
+
 ## 2.0.0-b7
 
 - Liedtext-Analyse: Die Speichergrenze sinkt von 1500 auf 1000 MB freien Arbeitsspeicher. Auf dem HA Yellow wurde die Analyse mit 1500 MB oft abgebrochen (zuletzt bei 1400–1498 MB frei). Wird der Speicher wirklich knapp, beendet das System zuerst die Analyse, nicht die Wiedergabe.

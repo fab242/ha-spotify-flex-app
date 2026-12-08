@@ -538,6 +538,8 @@ class SoloistClient:
                 self._state["is_active"] = bool(msg.get("is_active"))
         elif kind == "playback_state":
             self._state = {k: v for k, v in msg.items() if k != "type"}
+            if self._state.get("status") != "buffering":
+                self._start_pending = False      # vollständiger Zustand ohne buffering beendet einen offenen Start
             vol = _number(msg.get("volume"))
             if vol is not None:
                 vol = max(0, min(100, int(vol)))
@@ -707,6 +709,7 @@ class SoloistClient:
         self._user_volume, self._soloist_report_at, self._resync_sent_at = None, float("-inf"), float("-inf")
         self._sync_drag, self._user_at = False, float("-inf")
         self._sent_volumes = {}
+        self._start_pending = False
 
     async def events(self, on_event: Callable[[dict], Awaitable[None]], stop: asyncio.Event) -> None:
         """Dem WebSocket folgen; bei Verbindungsverlust mit Wartezeit neu verbinden, bis `stop` gesetzt ist."""

@@ -1054,6 +1054,28 @@ def test_track_change_while_playing_opens_no_window():
     run(go())
 
 
+def test_start_flag_cleared_by_playback_state():
+    """Nachprüfung b9: Start mit buffering, dann ein playback_state „playing“ (get_state) – ein späterer
+    Titelwechsel darf kein Startfenster öffnen."""
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await settled(rig, 62)
+            await rig.fake.push({"type": "playback_changed", "status": "paused"})
+            await rig.until(lambda: rig.client._state.get("status") == "paused")
+            await rig.fake.push({"type": "playback_changed", "status": "buffering"})
+            await rig.until(lambda: rig.client._state.get("status") == "buffering")
+            await rig.fake.push(state())   # Zustand „playing“ als Antwort auf get_state
+            await rig.until(lambda: rig.client._state.get("status") == "playing")
+            rig.clock.t += 20.0
+            await rig.fake.push({"type": "playback_changed", "status": "buffering"})   # Titelwechsel
+            await rig.fake.push({"type": "playback_changed", "status": "playing"})
+            await rig.fake.push({"type": "volume_changed", "volume": 50})
+            await rig.until(lambda: rig.owntone.volumes == [50])
+    run(go())
+
+
 def test_drag_after_playback_start_window_is_applied():
     async def go():
         rig = Rig([AUTH_ACTIVE, TRACK_STATE])

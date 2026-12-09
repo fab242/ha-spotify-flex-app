@@ -64,7 +64,8 @@ RESET_BLOCK = 500   # Titel je AnalysisRunner.reset
 SPOTIFY_TRACK = re.compile(r"^spotify:track:([A-Za-z0-9]{8,40})$")
 SEEK_JUMP_MS = 1500
 # Gründe, aus denen abgezweigtes Audio nicht mitgeschnitten wird (nur zur Fehlersuche gezählt)
-DROP_REASONS = ("stale_block", "no_position", "unstable_flush", "seek_flush", "before_start", "max_bytes")
+DROP_REASONS = ("stale_block", "no_position", "unstable_flush", "seek_flush", "before_start", "max_bytes",
+                "beyond_end")
 
 
 def _pcm_ms(nbytes: int) -> float:
@@ -690,6 +691,9 @@ class LyricSync:
     def _record(self, feed: TrackFeed, pos_ms: int, data: bytes) -> None:
         if feed.state not in ("pending", "record"):
             return
+        if feed.duration_ms and pos_ms > feed.duration_ms + END_MARGIN_MS:
+            feed.drop("beyond_end", len(data))          # hinter dem Titelende: Position noch vom vorigen Titel
+            return
         if feed.piece_bytes + len(data) > MAX_RECORD_BYTES:
             feed.drop("max_bytes", len(data))
             return
@@ -698,6 +702,7 @@ class LyricSync:
         if feed.first_recorded_ms is None:
             feed.first_recorded_ms = pos_ms
         if (feed.state == "record" and feed.duration_ms
+                and feed.piece_bytes >= MIN_ANALYZE_SECONDS * RATE * FRAME_BYTES
                 and pos_ms + len(data) * 1000 / (RATE * FRAME_BYTES) >= feed.duration_ms - END_MARGIN_MS):
             self._submit(feed)                          # Titel zu Ende gehört – nicht auf den nächsten warten
 

@@ -583,6 +583,32 @@ def test_last_position_for_clock():
     run(go())
 
 
+def test_track_change_starts_new_track_at_zero():
+    """b10: Nach track_changed gilt nie „neuer Titel + Position des alten“ – auch nicht bis zur nächsten
+    position_sync-Meldung (Uhr und Liedtext-Mitschnitt lesen last_position)."""
+    async def go():
+        async with Rig([AUTH_ACTIVE, TRACK_STATE]) as rig:
+            await rig.until(lambda: "playing" in rig.events)
+            rig.clock.t += 300.0                          # alter Titel ist weit gelaufen
+            await rig.fake.push({"type": "track_changed", "item": EPISODE_STATE["item"]})
+            await rig.until(lambda: rig.events[-1] == "metadata")
+            uri, pos, ts, speed = rig.client.last_position()
+            assert uri == EPISODE_STATE["item"]["uri"]
+            assert pos == 0 and ts == int(rig.clock.t * 1000) and speed == 1.0
+    run(go())
+
+
+def test_track_changed_for_same_track_keeps_position():
+    async def go():
+        async with Rig([AUTH_ACTIVE, TRACK_STATE]) as rig:
+            await rig.until(lambda: "playing" in rig.events)
+            before = rig.client.last_position()
+            await rig.fake.push({"type": "track_changed", "item": TRACK_STATE["item"]})
+            await rig.until(lambda: rig.events[-1] == "metadata")
+            assert rig.client.last_position() == before
+    run(go())
+
+
 def test_announcement_pauses_soloist():
     """Eine Durchsage pausiert Spotify über pause_for_announcement (nur wenn es läuft)."""
     async def go():

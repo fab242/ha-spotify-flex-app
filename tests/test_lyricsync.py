@@ -672,6 +672,43 @@ def test_track_that_ends_is_sent_without_a_next_track():
     asyncio.run(run())
 
 
+def test_stale_position_after_track_change_does_not_end_the_new_track():
+    """b10 („You May Start“): Kurz nach dem Titelwechsel meldet der Status noch die Position am Ende des
+    vorigen, längeren Titels. Dieses Audio liegt hinter dem Titelende und darf die Übergabe nicht auslösen."""
+    async def run():
+        clock = Clock(pos=633699.0, duration=60000)
+        al = FakeRunner()
+        sync = L.LyricSync(None, FakeLyrics(LINES), al, clock)
+        idx = _pump(sync, clock, 0.5, 0)
+        await _wait(clock, 0.15)
+        assert sync.feed.state == "record"
+        idx = _pump(sync, clock, 2.0, idx)                    # noch alte Position: hinter dem Titelende
+        assert not al.jobs and sync.feed.state == "record"
+        assert sync.feed.dropped_ms["beyond_end"] > 0 and sync.feed.pieces == []
+        clock.seek(0)                                          # richtige Position kommt an
+        idx = _pump(sync, clock, 40, idx)
+        assert not al.jobs and sync.feed.state == "record"
+        _pump(sync, clock, 21, idx)                            # bis zum echten Titelende
+        await asyncio.sleep(0.1)
+        [(_, _, pieces)] = al.jobs
+        heard = sum(len(p) for _, p in pieces) / 4 / RATE
+        assert heard >= 55 and pieces[0][0] < 2000
+    asyncio.run(run())
+
+
+def test_short_audio_near_the_end_does_not_end_the_track_early():
+    """b10: Weniger als die Mindestdauer gehört und schon „am Ende“ – weiter mitschneiden statt abschließen."""
+    async def run():
+        clock = Clock(pos=58500.0, duration=60000)
+        al = FakeRunner()
+        sync = L.LyricSync(None, FakeLyrics(LINES), al, clock)
+        idx = _pump(sync, clock, 0.5, 0)
+        await _wait(clock, 0.15)
+        _pump(sync, clock, 1.0, idx)
+        assert not al.jobs and sync.feed.state == "record"
+    asyncio.run(run())
+
+
 def test_too_short_listening_is_not_sent():
     async def run():
         clock = Clock()

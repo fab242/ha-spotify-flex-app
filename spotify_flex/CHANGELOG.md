@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-b10
+
+- Liedtext-Analyse: Beim Titelwechsel kam der neue Titel kurz mit der Position des vorigen an. Lief vorher ein längerer Titel, lag diese Position hinter dem Ende des neuen Titels. Die Analyse hielt ihn dann sofort für zu Ende gehört und verwarf ihn ohne Ergebnis (zuletzt „You May Start“ nach einem 10½-Minuten-Titel).
+  - Ein neuer Titel beginnt jetzt sofort bei 0.
+  - Audio mit einer Position hinter dem Titelende wird verworfen (Diagnose: `beyond_end`).
+  - Ein Titel gilt erst nach mindestens 30 s Mitschnitt als zu Ende gehört.
+
 ## 2.0.0-b9
 
 - Lautstärke: Startet die Wiedergabe aus der Spotify-App, schickt Spotify die dort gemerkte Lautstärke (oft 100 %). Die App übernimmt diesen Wert in den ersten 3 Sekunden nach dem Start nicht mehr, sondern stellt den Regler in der Spotify-App auf die echte Lautstärke. Vorher sprang die Musik dabei auf 100 %.

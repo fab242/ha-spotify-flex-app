@@ -548,7 +548,13 @@ class SoloistClient:
                     self._soloist_volume = vol
         elif self._state is not None:
             if kind == "track_changed":
-                self._state["item"] = msg.get("item")
+                old_uri, item = _dig(self._state, "item", "uri"), msg.get("item")
+                self._state["item"] = item
+                if isinstance(item, dict) and item.get("uri") != old_uri:
+                    # neuer Titel beginnt bei 0: nie „neuer Titel + Position des alten“ bis zur nächsten Meldung
+                    old = self._state.get("position") if isinstance(self._state.get("position"), dict) else {}
+                    self._state["position"] = {"position_ms": 0, "timestamp_ms": self._now() * 1000,
+                                               "speed": old.get("speed", 1.0)}
             elif kind == "playback_changed":
                 self._rebase_position(msg.get("status"))
                 self._state["status"] = msg.get("status")

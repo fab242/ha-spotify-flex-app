@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.0-b9
+
+- Lautstärke: Startet die Wiedergabe aus der Spotify-App, schickt Spotify die dort gemerkte Lautstärke (oft 100 %). Die App übernimmt diesen Wert in den ersten 3 Sekunden nach dem Start nicht mehr, sondern stellt den Regler in der Spotify-App auf die echte Lautstärke. Vorher sprang die Musik dabei auf 100 %.
+
 ## 2.0.0-b8
 
 - Karte 3.1.0: neue Kartenoption `zoom` (0,3–1,5, z. B. `zoom: 0.6`). Die Karte verkleinert sich damit selbst. Bisher ging ein card_mod-Stil `:host { zoom: … }` beim Neuaufbau der Karte zeitweise verloren: Die Karte wurde dann groß und einspaltig, und der Punkt landete beim Umbau eine Zeile daneben. Wer card_mod nur für den Zoom nutzt, stellt auf die Option um.

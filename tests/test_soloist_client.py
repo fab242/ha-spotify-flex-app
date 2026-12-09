@@ -1001,6 +1001,98 @@ def test_no_sync_without_known_owntone_volume():
     run(go())
 
 
+def test_playback_start_volume_report_is_not_mirrored_and_slider_resynced():
+    """Live-Fall b9: Spotify meldet beim Wiedergabestart die gemerkte Lautstärke (100) → OwnTone bleibt,
+    der Regler in der Spotify-App wird auf die echte Lautstärke (62) nachgezogen."""
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await settled(rig, 62)
+            await rig.fake.push({"type": "playback_changed", "status": "paused"})
+            await rig.until(lambda: rig.client._state.get("status") == "paused")
+            rig.clock.t += 20.0
+            await rig.fake.push({"type": "playback_changed", "status": "buffering"})
+            await rig.fake.push({"type": "playback_changed", "status": "playing"})
+            await rig.fake.push({"type": "volume_changed", "volume": 100})
+            await rig.until(lambda: set_volumes(rig) == [62, 62])   # Regler auf die echte Lautstärke
+            assert rig.owntone.volumes == []
+    run(go())
+
+
+def test_slow_buffering_start_still_protected():
+    """Prüfbefund b9: Puffern länger als das Fenster – beim folgenden playing gilt das Fenster erneut."""
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await settled(rig, 62)
+            await rig.fake.push({"type": "playback_changed", "status": "paused"})
+            await rig.until(lambda: rig.client._state.get("status") == "paused")
+            rig.clock.t += 20.0
+            await rig.fake.push({"type": "playback_changed", "status": "buffering"})
+            await rig.until(lambda: rig.client._state.get("status") == "buffering")
+            rig.clock.t += 4.0   # langes Puffern
+            await rig.fake.push({"type": "playback_changed", "status": "playing"})
+            await rig.fake.push({"type": "volume_changed", "volume": 100})
+            await rig.until(lambda: set_volumes(rig) == [62, 62])
+            assert rig.owntone.volumes == []
+    run(go())
+
+
+def test_track_change_while_playing_opens_no_window():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await settled(rig, 62)
+            await rig.until(lambda: rig.client._state.get("status") == "playing")
+            await rig.fake.push({"type": "playback_changed", "status": "buffering"})
+            await rig.fake.push({"type": "playback_changed", "status": "playing"})
+            await rig.fake.push({"type": "volume_changed", "volume": 50})   # Nutzer zieht direkt danach
+            await rig.until(lambda: rig.owntone.volumes == [50])
+    run(go())
+
+
+def test_start_flag_cleared_by_playback_state():
+    """Nachprüfung b9: Start mit buffering, dann ein playback_state „playing“ (get_state) – ein späterer
+    Titelwechsel darf kein Startfenster öffnen."""
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await settled(rig, 62)
+            await rig.fake.push({"type": "playback_changed", "status": "paused"})
+            await rig.until(lambda: rig.client._state.get("status") == "paused")
+            await rig.fake.push({"type": "playback_changed", "status": "buffering"})
+            await rig.until(lambda: rig.client._state.get("status") == "buffering")
+            await rig.fake.push(state())   # Zustand „playing“ als Antwort auf get_state
+            await rig.until(lambda: rig.client._state.get("status") == "playing")
+            rig.clock.t += 20.0
+            await rig.fake.push({"type": "playback_changed", "status": "buffering"})   # Titelwechsel
+            await rig.fake.push({"type": "playback_changed", "status": "playing"})
+            await rig.fake.push({"type": "volume_changed", "volume": 50})
+            await rig.until(lambda: rig.owntone.volumes == [50])
+    run(go())
+
+
+def test_drag_after_playback_start_window_is_applied():
+    async def go():
+        rig = Rig([AUTH_ACTIVE, TRACK_STATE])
+        rig.owntone.player_volume = 62
+        async with rig:
+            await settled(rig, 62)
+            await rig.fake.push({"type": "playback_changed", "status": "paused"})
+            await rig.until(lambda: rig.client._state.get("status") == "paused")
+            rig.clock.t += 20.0
+            await rig.fake.push({"type": "playback_changed", "status": "playing"})
+            await rig.until(lambda: rig.client._state.get("status") == "playing")
+            rig.clock.t += 4.0   # Startfenster (3 s) vorbei: der Nutzer zieht
+            await rig.fake.push({"type": "volume_changed", "volume": 50})
+            await rig.until(lambda: rig.owntone.volumes == [50])
+    run(go())
+
+
 def test_quiet_window_report_updates_soloist_volume_without_mirroring():
     async def go():
         rig = Rig([AUTH_ACTIVE, TRACK_STATE])

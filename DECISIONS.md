@@ -15,8 +15,8 @@
 - Nichts mehr auf Unraid.
 - Details: `docs/superpowers/specs/2026-12-01-spotify-flex-eine-app-design.md`.
 
-## 29.10.2026 – Takt als Player-Attribute
-- Takt kommt aus flex-lyrics-aligner (dort ist die Titel-Zeitbasis), die App reicht nur Zahlen durch. Attribute ändern sich nur je Titel und werden nicht im Recorder gespeichert.
+## 29.10.2026 – Takt als Player-Attribute (überholt seit 2.0.0: Takt wird in der App berechnet)
+- Takt kam aus flex-lyrics-aligner (dort ist die Titel-Zeitbasis), die App reicht nur Zahlen durch. Attribute ändern sich nur je Titel und werden nicht im Recorder gespeichert.
 
 ## 10.12.2026 – Entscheidungen bis 2.0.0
 - Keine Punkt-Betas mehr (z. B. „b1.3“): Home Assistant erkennt sie nicht als neuer. Die Endversion 2.0.0 gilt als neuer als jede 2.0.0-bN.

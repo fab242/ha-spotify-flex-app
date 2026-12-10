@@ -8,7 +8,7 @@ Eigenständiger Spotify-Player für Home Assistant – ohne Handy, ohne Music As
 
 ## Einrichtung
 
-1. **Soloist-API-Schlüssel anlegen:** Spotify Soloist ist der Spotify-Connect-Empfänger der App. Den Schlüssel legst du selbst im Soloist-Konto an und trägst ihn unter *Konfiguration* → *soloist_api_key* ein. Er steht nur in den App-Optionen, nie in Dateien oder im Protokoll.
+1. **Soloist-API-Schlüssel anlegen:** Spotify Soloist ist der Spotify-Connect-Empfänger der App. Den Schlüssel legst du selbst im Spotify-Entwicklerportal an und trägst ihn unter *Konfiguration* → *soloist_api_key* ein. Er steht nur in den App-Optionen, nie in Dateien oder im Protokoll.
 2. **Client-ID eintragen:** Im [Spotify-Entwickler-Dashboard](https://developer.spotify.com/dashboard) deine App öffnen, die *Client ID* kopieren und hier unter *Konfiguration* eintragen. Ein Client-Secret ist nicht nötig.
 3. **Redirect-URI ergänzen:** In derselben App unter *Redirect URIs* `http://127.0.0.1:8765/callback` hinzufügen und speichern.
 4. App starten und **Spotify Flex** in der Seitenleiste öffnen. Die Seite führt durch:
@@ -55,7 +55,7 @@ Die Analyse ist in der App eingebaut, es braucht keinen weiteren Container und k
 * **Datenschutz:** Das Gehörte liegt nur im Arbeitsspeicher und wird nach der Übergabe an die Analyse verworfen. Gespeichert werden nur Wortzeiten, kein Audio.
 * Analysiert werden nur Titel aus deinen eigenen Playlists oder den Lieblingssongs (Option *Liedtext-Analyse nur für Playlist-Titel*, Standard an). Neu hinzugefügte Titel sind beim nächsten Abspielen dabei. Fremde Playlists, deren Titel Spotify nicht herausgibt, zählen nicht. Option aus = jeder gespielte Titel.
 * Vorab (ohne Abspielen) geht es nicht: Spotify gibt das Audio nur während der Wiedergabe heraus, und Mitschneiden verbieten die Spotify-Regeln.
-* **Reiter „Analyse“:** zeigt, was läuft und was wartet, die letzten Titel mit Messwerten und Gründen, falls ein Titel verworfen wurde. Dort lässt sich die Analyse für einen Titel oder eine Playlist auch zurücksetzen; die Titel müssen danach neu gehört werden.
+* **Reiter „Analyse“:** zeigt, was läuft und was wartet, die letzten Titel mit Messwerten und Gründen, falls ein Titel verworfen wurde. Die Analyse für einen Titel oder eine Playlist lässt sich im Reiter *System* zurücksetzen; die Titel müssen danach neu gehört werden.
 * **Kein Ergebnis:** Findet keine Quelle einen Liedtext (z. B. bei Instrumentalstücken oder sehr unbekannten Titeln), wird der Titel nicht analysiert. Zeilen, bei denen Text und Gesang nicht sicher zusammenpassen, behalten die Zeiten der Quelle.
 * **Eigener Liedtext:** Kennt lrclib einen Titel nicht, in der Kachel unter dem Liedtext *Liedtext eintragen* wählen (oder Dienst `spotify_flex_app.set_lyrics`) und den Text einfügen – eine Zeile pro Liedzeile, ohne Zeitstempel. Beim nächsten Abspielen, das (fast) den ganzen Titel umfasst, legt die Analyse den Text an den Gesang an; danach laufen Zeilen und Punkt mit. Leerer Text löscht den eigenen Liedtext.
 

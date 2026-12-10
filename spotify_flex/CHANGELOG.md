@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.1
+
+- Durchsagen: Wählt OwnTone während einer Durchsage einen gewählten Lautsprecher ab (zuletzt bei der Morgenroutine HomePod Rechts nach einem AirPlay-Pairing-Fehler), wählt die App ihn beim Start und noch einmal etwa 3 Sekunden später wieder neu, mit der Lautstärke der Durchsage. Nach der Durchsage ist wieder dieselbe Auswahl wie vorher aktiv. Bisher lief der Rest der Durchsage still auf dem verbleibenden Lautsprecher und der abgewählte blieb danach aus.
+
 ## 2.0.0
 
 Spotify Flex ist jetzt **eine** App: Wiedergabe über Spotify Soloist, eingebaute Liedtext-Analyse, die Player-Kachel steckt in der Integration. Der frühere Container flex-lyrics-aligner, go-librespot und die einzeln installierte Karte werden nicht mehr gebraucht.

@@ -1,9 +1,11 @@
 # Nächste Schritte – Spotify Flex App
 
-Stand 01.12.2026. Maßgeblich ist der Umsetzungsplan unter `docs/superpowers/plans/`.
+Stand 10.12.2026 (2.0.0).
 
-- [ ] Phase 0 Teil 1: Probe-App (Zweig `spike/phase0-soloist`) über die App-Quelle installieren, Debian-13-Build messen, Analyse mit Testaudio messen.
-- [ ] Phase 0 Teil 2: Soloist-Test (Kopplung, 20 Titelwechsel, Steuerung, gezielter Start) – Fab legt vorher den Soloist-API-Schlüssel an.
-- [ ] Nach Tor 0: Detailplan für Phase 1–5 schreiben.
+- [ ] 2.0.0 in Home Assistant installieren (App-Backup vorher), Fab startet danach die Morgenroutine einmal von Hand.
+- [ ] Nach bestandener Probe `input_boolean.morgenroutine_bereit` einschalten (eigene Freigabe; das Skript bleibt unverändert).
+- [ ] OwnTone-Neustart am Ende einer Durchsage untersuchen (zuerst nur lesend).
+- [ ] Veraltete HA-Aufrufe in `media_player.py` beheben (vor HA 2027.8).
+- [ ] Phase 5: Branch `spike/phase0-soloist` löschen, Doku kürzen, `netheal` entfernen, `build.yaml` aufräumen, Unraid-Container `flex-lyrics-aligner` prüfen, `ai-project-sync` aktualisieren.
 - [ ] Ruleset `main-protection`: Pflichtcheck `release-tools` später in einen sprechenden Namen umbenennen (Fab, Einstellung im Repo) und `checks.yml` anpassen.
-- [ ] Fachlich offen aus 1.18.0: HA-Hinweise `via_device`/`async_get_device` (im Neubau beheben).
+- [ ] Titel mit fehlgeschlagenen Zeilen beobachten (z. B. „Shake It Out“, 15 von 58 Zeilen).

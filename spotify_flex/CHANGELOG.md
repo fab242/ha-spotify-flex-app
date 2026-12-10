@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.0
+
+Spotify Flex ist jetzt **eine** App: Wiedergabe über Spotify Soloist, eingebaute Liedtext-Analyse, die Player-Kachel steckt in der Integration. Der frühere Container flex-lyrics-aligner, go-librespot und die einzeln installierte Karte werden nicht mehr gebraucht.
+
+- Abgenommen auf dem HA Yellow: Leerlauf-RAM unter 100 MB, über 60 Minuten Wiedergabe mit laufender Analyse, fünf Referenztitel aus der Playlist „Sport“ exakt, Punkt und Zeilenwechsel, Durchsagen und Stopp, Soloist „Jetzt prüfen“, Protokoll ohne Avahi-Flut.
+- Die ausführliche Anleitung steht in der Dokumentation (Einrichtung, Liedtext-Analyse). Die Morgenroutine wird getrennt freigegeben.
+- Bekannt: Am natürlichen Ende einer Durchsage startet OwnTone neu.
+- Nach dem Update Home Assistant einmal neu starten, falls die Integration oder Karte aktualisiert wurde.
+
 ## 2.0.0-b10
 
 - Liedtext-Analyse: Beim Titelwechsel kam der neue Titel kurz mit der Position des vorigen an. Lief vorher ein längerer Titel, lag diese Position hinter dem Ende des neuen Titels. Die Analyse hielt ihn dann sofort für zu Ende gehört und verwarf ihn ohne Ergebnis (zuletzt „You May Start“ nach einem 10½-Minuten-Titel).

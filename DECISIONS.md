@@ -17,3 +17,13 @@
 
 ## 29.10.2026 – Takt als Player-Attribute
 - Takt kommt aus flex-lyrics-aligner (dort ist die Titel-Zeitbasis), die App reicht nur Zahlen durch. Attribute ändern sich nur je Titel und werden nicht im Recorder gespeichert.
+
+## 10.12.2026 – Entscheidungen bis 2.0.0
+- Keine Punkt-Betas mehr (z. B. „b1.3“): Home Assistant erkennt sie nicht als neuer. Die Endversion 2.0.0 gilt als neuer als jede 2.0.0-bN.
+- Speichergrenze für die Analyse 1000 MB frei (vorher 1500): Auf dem Yellow brach die Analyse sonst oft ab. Wird der Speicher knapp, geht die Analyse zuerst, nicht die Wiedergabe.
+- Karte verkleinert sich mit der eigenen Option `zoom`, nicht mehr über card_mod (ging beim Neuaufbau zeitweise verloren).
+- Startfenster für die Lautstärke: In den ersten 3 Sekunden nach dem Start gilt die von Spotify gemeldete Lautstärke nicht (oft 100 %); der Regler wird auf die echte Lautstärke gestellt.
+- Neuer Titel beginnt bei Position 0; Audio hinter dem Titelende wird verworfen, ein Titel gilt erst nach 30 s Mitschnitt als zu Ende gehört.
+- Analyse nur für Titel aus eigenen Playlists und Lieblingssongs (Option an); kein Vorab-Mitschneiden, wegen der Spotify-Regeln.
+- Morgenroutine: das Skript bleibt unverändert; `morgenroutine_bereit` wird erst nach bestandener Handprobe eingeschaltet.
+

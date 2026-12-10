@@ -2,18 +2,17 @@
 
 Eigenständiger Spotify-Player für Home Assistant – ohne Handy, ohne Music Assistant.
 
-> **Neu ab 2.0.0-b1 (Spotify Soloist):** Lege im Spotify-Entwickler-Bereich selbst einen Soloist-API-Schlüssel an und trage ihn hier unter *Konfiguration* → *soloist_api_key* ein. Danach in der Spotify-App das Gerät „Home Flex“ auswählen (Koppeln). Die ausführliche Anleitung folgt mit der Neufassung dieser Dokumentation.
-
 * **Empfänger:** Spotify Soloist meldet sich als Spotify-Connect-Gerät „Home Flex“ an und bleibt dauerhaft verfügbar.
 * **Lautsprecher:** OwnTone schickt den Ton per AirPlay 2 an deine HomePods – einzeln oder mehrere synchron, je mit eigener Lautstärke.
 * **Bedienung:** eigene Seite in der Seitenleiste mit Wiedergabe, Lautsprechern, Bibliothek, Playlists (anlegen, bearbeiten, sortieren), Lieblingssongs, Alben, Künstlern, Podcasts, Suche, Warteschlange und direktem Zugriff auf jeden Endpunkt der Spotify-Web-API.
 
 ## Einrichtung
 
-1. **Client-ID eintragen:** Im [Spotify-Entwickler-Dashboard](https://developer.spotify.com/dashboard) deine App öffnen, die *Client ID* kopieren und hier unter *Konfiguration* eintragen. Ein Client-Secret ist nicht nötig.
-2. **Redirect-URI ergänzen:** In derselben App unter *Redirect URIs* `http://127.0.0.1:8765/callback` hinzufügen und speichern.
-3. App starten und **Spotify** in der Seitenleiste öffnen. Die Seite führt durch:
-   * **Empfänger koppeln:** In der Spotify-App das Gerät „Home Flex“ auswählen (Soloist-API-Schlüssel muss eingetragen sein). Einmalig.
+1. **Soloist-API-Schlüssel anlegen:** Spotify Soloist ist der Spotify-Connect-Empfänger der App. Den Schlüssel legst du selbst im Soloist-Konto an und trägst ihn unter *Konfiguration* → *soloist_api_key* ein. Er steht nur in den App-Optionen, nie in Dateien oder im Protokoll.
+2. **Client-ID eintragen:** Im [Spotify-Entwickler-Dashboard](https://developer.spotify.com/dashboard) deine App öffnen, die *Client ID* kopieren und hier unter *Konfiguration* eintragen. Ein Client-Secret ist nicht nötig.
+3. **Redirect-URI ergänzen:** In derselben App unter *Redirect URIs* `http://127.0.0.1:8765/callback` hinzufügen und speichern.
+4. App starten und **Spotify Flex** in der Seitenleiste öffnen. Die Seite führt durch:
+   * **Empfänger koppeln:** In der Spotify-App das Gerät „Home Flex“ auswählen. Einmalig. Unter *System* zeigt „Jetzt prüfen“, ob Soloist angemeldet und gekoppelt ist.
    * **Bibliothek verbinden:** Mit Spotify anmelden, die Adresse der danach nicht ladenden Seite (`http://127.0.0.1:8765/callback?code=…`) kopieren und einfügen. Einmalig.
    * **Lautsprecher einschalten.**
 
@@ -49,16 +48,16 @@ Soll die Karte kleiner erscheinen, die Kartenoption **Zoom** (`zoom`, z. B. `0.6
 
 ### Liedtext exakt (Liedtext-Analyse)
 
-> **Neu ab 2.0.0-b2:** Die Analyse läuft jetzt in der App selbst. Ein getrennter Container und eine Adresse sind nicht mehr nötig. Die vollständige Neufassung dieses Abschnitts folgt später; die Beschreibung unten gilt noch dem alten Container.
+Die Analyse ist in der App eingebaut, es braucht keinen weiteren Container und keine Adresse. Eine lokale KI legt den Liedtext Wort für Wort an die gespielte Aufnahme an. Zeilenwechsel und springender Punkt sitzen dann auf etwa 1/20 s genau.
 
-Mit dem Container **flex-lyrics-aligner** im Heimnetz (z. B. auf Unraid, Anleitung im Repo [fab242/flex-lyrics-aligner](https://github.com/fab242/flex-lyrics-aligner)) legt eine lokale KI den Liedtext Wort für Wort an die gespielte Aufnahme an. Zeilenwechsel und springender Punkt sitzen dann auf etwa 1/20 s genau.
-
-* Unter *Konfiguration* → *Liedtext-Analyse (Adresse)* die Adresse eintragen, z. B. `http://192.168.0.83:8770`.
-* Jeder Titel wird beim ersten Abspielen mitgehört und **nach dem Titel** in einer einzigen Anfrage an den Container übergeben (mindestens 30 s gehört, Container ab Version mit `/analyze`); ab dem zweiten Mal ist er exakt und der Takt bekannt. Das Gehörte liegt dafür kurz im Arbeitsspeicher der App und wird nach der Übergabe verworfen. Schon fertige Titel werden gar nicht erst mitgehört. In Playlists zeigt die Kachel, wie viele Titel schon exakt sind.
-* Analysiert werden nur Titel, die in deinen eigenen Playlists oder in den Lieblingssongs stehen (Option *Liedtext-Analyse nur für Playlist-Titel*, Standard an). Neu hinzugefügte Titel sind beim nächsten Abspielen dabei. Fremde Playlists, deren Titel Spotify nicht herausgibt, zählen nicht. Option aus = jeder gespielte Titel.
+* Jeder Titel wird beim ersten Abspielen mitgehört und **nach dem Titel** analysiert (mindestens 30 s gehört). Danach ist er exakt und der Takt bekannt. Schon fertige Titel werden gar nicht erst mitgehört. In Playlists zeigt die Kachel, wie viele Titel schon exakt sind.
+* **Aufwand:** Die Analyse braucht auf dem HA Yellow etwa 25 Minuten pro Titel und dafür vorübergehend etwa 2 GB Arbeitsspeicher. Wird der freie Speicher knapp (unter 1000 MB), beendet das System zuerst die Analyse, nicht die Wiedergabe. Im Leerlauf braucht die App unter 100 MB.
+* **Datenschutz:** Das Gehörte liegt nur im Arbeitsspeicher und wird nach der Übergabe an die Analyse verworfen. Gespeichert werden nur Wortzeiten, kein Audio.
+* Analysiert werden nur Titel aus deinen eigenen Playlists oder den Lieblingssongs (Option *Liedtext-Analyse nur für Playlist-Titel*, Standard an). Neu hinzugefügte Titel sind beim nächsten Abspielen dabei. Fremde Playlists, deren Titel Spotify nicht herausgibt, zählen nicht. Option aus = jeder gespielte Titel.
 * Vorab (ohne Abspielen) geht es nicht: Spotify gibt das Audio nur während der Wiedergabe heraus, und Mitschneiden verbieten die Spotify-Regeln.
-* **Eigener Liedtext:** Kennt lrclib einen Titel nicht, in der Kachel unter dem Liedtext *Liedtext eintragen* wählen (oder Dienst `spotify_flex_app.set_lyrics`) und den Text einfügen – eine Zeile pro Liedzeile, ohne Zeitstempel. Beim nächsten Abspielen, das (fast) den ganzen Titel umfasst, legt der Container den Text an den Gesang an; danach laufen Zeilen und Punkt mit. Leerer Text löscht den eigenen Liedtext.
-* Gespeichert werden nur Wortzeiten, kein Audio. Zeilen, bei denen Text und Gesang nicht sicher zusammenpassen, behalten die lrclib-Zeiten.
+* **Reiter „Analyse“:** zeigt, was läuft und was wartet, die letzten Titel mit Messwerten und Gründen, falls ein Titel verworfen wurde. Dort lässt sich die Analyse für einen Titel oder eine Playlist auch zurücksetzen; die Titel müssen danach neu gehört werden.
+* **Kein Ergebnis:** Findet keine Quelle einen Liedtext (z. B. bei Instrumentalstücken oder sehr unbekannten Titeln), wird der Titel nicht analysiert. Zeilen, bei denen Text und Gesang nicht sicher zusammenpassen, behalten die Zeiten der Quelle.
+* **Eigener Liedtext:** Kennt lrclib einen Titel nicht, in der Kachel unter dem Liedtext *Liedtext eintragen* wählen (oder Dienst `spotify_flex_app.set_lyrics`) und den Text einfügen – eine Zeile pro Liedzeile, ohne Zeitstempel. Beim nächsten Abspielen, das (fast) den ganzen Titel umfasst, legt die Analyse den Text an den Gesang an; danach laufen Zeilen und Punkt mit. Leerer Text löscht den eigenen Liedtext.
 
 ### Podcasts
 
@@ -80,7 +79,7 @@ data:
   wait: true                   # erst zurück, wenn alles gespielt ist
 ```
 
-Liedtexte werden zuerst aus eigenen Einträgen und anschließend über [LRCLIB](https://lrclib.net) geladen. Wenn *Weitere Liedtext-Quellen* eingeschaltet ist (Standard), sucht die App bei fehlenden synchronen Zeilen weiter über **Netease Cloud Music**, [Better Lyrics](https://docs.betterlyrics.org/) (**TTML**, **QQ Music**, **KuGou Music**) und [SyncLRC](https://synclrc.dev/). Synchrone Texte haben Vorrang vor Klartext; bereits gefundene Texte bleiben bevorzugt, wenn weitere Anbieter nur Klartext haben. Die externe Suche erfolgt ausschließlich aus der App, nicht aus dem Aligner oder der Player-Kachel.
+Liedtexte werden zuerst aus eigenen Einträgen und anschließend über [LRCLIB](https://lrclib.net) geladen. Wenn *Weitere Liedtext-Quellen* eingeschaltet ist (Standard), sucht die App bei fehlenden synchronen Zeilen weiter über **Netease Cloud Music**, [Better Lyrics](https://docs.betterlyrics.org/) (**TTML**, **QQ Music**, **KuGou Music**) und [SyncLRC](https://synclrc.dev/). Synchrone Texte haben Vorrang vor Klartext; bereits gefundene Texte bleiben bevorzugt, wenn weitere Anbieter nur Klartext haben. Die externe Suche erfolgt ausschließlich aus der App, nicht aus der Player-Kachel.
 
 An die Anbieter gehen Titel, Künstler und ggf. Album/Dauer, **keine Spotify-Tokens**. Better Lyrics kann TTML bei Cache-Misses ohne API-Key mit HTTP 401 verweigern; QQ und KuGou benötigen für den dokumentierten Endpunkt keinen API-Key. SyncLRC hat ein Limit von 30 Anfragen/Minute, zusätzlich schützen Timeouts und Backoff bei HTTP 429. Alternative, EBM, Darkwave, Industrial und Synthpop sind keine eigenen Datenbanken; die Trefferquote hängt von den jeweiligen Katalogen ab. Für Remixe werden Metadaten und Länge geprüft, damit bei Unstimmigkeiten kein falscher Treffer übernommen wird. Ein Lied ohne Treffer wird 6 Stunden zwischengespeichert. Die Verzögerung zwischen Spotify und Lautsprecher misst die App selbst (Attribut `audio_latency_ms` am Player).
 

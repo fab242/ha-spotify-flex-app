@@ -16,11 +16,14 @@ class FakeOwnTone:
     async def outputs(self):
         return [dict(o) for o in self.outs]
 
-    async def set_output(self, oid, volume=None, **_):
-        self.log.append(("vol", oid, volume))
+    async def set_output(self, oid, volume=None, selected=None, **_):
+        playing = asyncio.get_running_loop().time() < self.until
+        self.log.append(("vol", oid, volume) if selected is None else ("sel", oid, selected, volume, playing))
         for o in self.outs:
             if o["id"] == oid and volume is not None:
                 o["volume"] = volume
+            if o["id"] == oid and selected is not None:
+                o["selected"] = selected
 
     async def play_url(self, url):
         self.log.append(("play", url, {o["id"]: o["volume"] for o in self.outs if o["selected"]}))
@@ -222,4 +225,74 @@ def test_same_volume_items_are_queued_gapless_and_prepared_in_parallel():
         t = [ts for u, ts in started if u.startswith("http://h/")]
         assert abs(t[1] - t[0]) < 0.05                          # beide sofort vorbereitet
         assert sum(1 for x in started if x[0] == "cleanup") == 2
+    asyncio.run(run())
+
+
+class DropsRightSpeaker(FakeOwnTone):
+    """OwnTone wählt „R“ `delay` s nach dem Start ab (AirPlay-Pairing-Fehler), beim ersten oder bei jedem Start."""
+    def __init__(self, delay=0.0, every_time=False, **kw):
+        super().__init__(**kw)
+        self.delay, self.every_time, self.drops = delay, every_time, 0
+
+    def _drop(self):
+        for o in self.outs:
+            if o["id"] == "2":
+                o["selected"] = False
+
+    async def play_url(self, url):
+        await super().play_url(url)
+        if self.every_time or self.drops == 0:
+            self.drops += 1
+            asyncio.get_running_loop().call_later(self.delay, self._drop)
+
+
+def selected(ot):
+    return {o["id"] for o in ot.outs if o["selected"]}
+
+
+def test_speaker_dropped_at_start_is_reselected_while_playing(monkeypatch):
+    monkeypatch.setattr(announce, "RECHECK_AFTER", 10.0)       # nur die Startprüfung kann es richten
+    async def run():
+        ot = DropsRightSpeaker(delay=0.0, play_for=0.6)
+        an, _ = make(ot)
+        res = await an.play([{"url": "http://h/a.mp3", "volume": 30}], group="Wohnzimmer")
+        assert res == {"played": 1}
+        sels = [x for x in ot.log if x[0] == "sel"]
+        assert sels[0][:4] == ("sel", "2", True, 30) and sels[0][4] is True     # mit Durchsage-Lautstärke, während der Wiedergabe
+        assert selected(ot) == {"1", "2"}                                       # „Bad“ bleibt aus
+        assert {o["id"]: o["volume"] for o in ot.outs} == {"1": 60, "2": 55, "3": 40}
+    asyncio.run(run())
+
+
+def test_speaker_dropped_shortly_after_start_is_reselected_by_recheck(monkeypatch):
+    monkeypatch.setattr(announce, "RECHECK_AFTER", 0.4)
+    async def run():
+        ot = DropsRightSpeaker(delay=0.2, play_for=1.0)         # nach der Startprüfung, vor der Zweitprüfung
+        an, _ = make(ot)
+        await an.play([{"url": "http://h/a.mp3", "volume": 30}])
+        sels = [x for x in ot.log if x[0] == "sel"]
+        assert sels and sels[0][:4] == ("sel", "2", True, 30) and sels[0][4] is True   # noch während der Wiedergabe
+        assert selected(ot) == {"1", "2"}
+    asyncio.run(run())
+
+
+def test_selection_is_restored_after_announcement_if_dropped_late(monkeypatch):
+    monkeypatch.setattr(announce, "RECHECK_AFTER", 10.0)       # keine Zweitprüfung
+    async def run():
+        ot = DropsRightSpeaker(delay=0.3, play_for=0.5)         # nach der Startprüfung, kurz vor Ende
+        an, _ = make(ot)
+        await an.play([{"url": "http://h/a.mp3", "volume": 30}])
+        sels = [x for x in ot.log if x[0] == "sel"]
+        assert sels and sels[-1][4] is False                    # erst nach der Durchsage wieder gewählt
+        assert sels[-1][:4] == ("sel", "2", True, 55)           # mit der gemerkten Lautstärke
+        assert selected(ot) == {"1", "2"}
+    asyncio.run(run())
+
+
+def test_unselected_speakers_are_never_added():
+    async def run():
+        ot = FakeOwnTone()
+        an, _ = make(ot)
+        await an.play([{"url": "http://h/a.mp3", "volume": 30}])
+        assert selected(ot) == {"1", "2"} and not [x for x in ot.log if x[0] == "sel"]
     asyncio.run(run())

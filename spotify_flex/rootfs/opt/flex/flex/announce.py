@@ -29,6 +29,7 @@ _LOGGER = logging.getLogger("flex.announce")
 
 START_TIMEOUT = 20.0      # s bis OwnTone einen Link tatsächlich abspielt
 POLL = 0.5
+RECHECK_AFTER = 3.0       # s nach Start: Lautsprecher-Auswahl noch einmal prüfen
 OWNTONE_RESTART = 25.0    # s, die auf einen Neustart von OwnTone gewartet wird
 MEDIA_DIR = Path("/tmp/flex-announce")
 MEDIA_MAX_BYTES = 600 * 1024 * 1024
@@ -147,6 +148,7 @@ class Announcer:
         self.active = False
         self.current: dict | None = None
         self._restore: dict[str, int] = {}
+        self._selected: list[str] = []      # vor der Durchsage gewählte Lautsprecher
 
     def state(self) -> dict:
         return {"active": self.active, "current": self.current}
@@ -188,9 +190,30 @@ class Announcer:
 
     async def _restore_volumes(self) -> None:
         saved, self._restore = self._restore, {}
+        selected, self._selected = self._selected, []
         for oid, vol in saved.items():
             try:
                 await self.owntone.set_output(oid, volume=vol)
+            except SpotifyError:
+                pass
+        await self._ensure_selected(selected, saved)
+
+    async def _ensure_selected(self, ids: list[str], volumes: dict[str, int] | None = None,
+                               volume: int | None = None) -> None:
+        """Gewählte Lautsprecher, die OwnTone abgewählt hat (z. B. nach einem AirPlay-Pairing-Fehler), neu wählen."""
+        if not ids:
+            return
+        try:
+            outs = await self.owntone.outputs()
+        except SpotifyError:
+            return
+        for o in outs:
+            if o["id"] not in ids or o["selected"]:
+                continue
+            _LOGGER.warning("Lautsprecher %s wurde abgewählt – wähle ihn für die Durchsage neu", o.get("name") or o["id"])
+            vol = volume if volume is not None else (volumes or {}).get(o["id"])
+            try:
+                await self.owntone.set_output(o["id"], selected=True, volume=vol)
             except SpotifyError:
                 pass
 
@@ -207,6 +230,7 @@ class Announcer:
                 raise AnnounceError("Es ist kein Lautsprecher ausgewählt.", 409)
             self._restore = {o["id"]: o["volume"] for o in outputs if isinstance(o.get("volume"), int)}
             ids = [o["id"] for o in outputs]
+            self._selected = list(ids)
             # aufeinanderfolgende Einträge mit gleicher Lautstärke laufen nahtlos aus einer Warteschlange
             i = 0
             while i < len(items):
@@ -248,7 +272,7 @@ class Announcer:
                     else:                                    # Vorgänger schon zu Ende
                         await self.owntone.play_url(url)
                     self.current = {"index": idx, "url": items[idx]["url"]}
-                await self._wait_done(deadline)
+                await self._wait_done(deadline, output_ids, volume)
                 return
             except SpotifyError as err:
                 if attempt or not _unreachable(err):
@@ -270,15 +294,22 @@ class Announcer:
                     raise
             await asyncio.sleep(max(POLL, 1.0))
 
-    async def _wait_done(self, deadline: float) -> None:
+    async def _wait_done(self, deadline: float, output_ids: list[str] | None = None,
+                         volume: int | None = None) -> None:
         start = time.monotonic()
         started = False
+        checks = 0                                       # Auswahl prüfen: beim Start und 3 s danach
+        first_play = 0.0
         while time.monotonic() < deadline:
             await asyncio.sleep(POLL)
             pl = await self.owntone.player()
             playing = pl.get("state") == "play"
             if playing:
-                started = True
+                if not started:
+                    started, first_play = True, time.monotonic()
+                if output_ids and (checks == 0 or (checks == 1 and time.monotonic() - first_play >= RECHECK_AFTER)):
+                    checks += 1
+                    await self._ensure_selected(output_ids, volume=volume)
             elif started:
                 return                                   # Eintrag fertig
             elif time.monotonic() - start > START_TIMEOUT:

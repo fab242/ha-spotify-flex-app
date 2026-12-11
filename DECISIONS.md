@@ -27,3 +27,8 @@
 - Analyse nur für Titel aus eigenen Playlists und Lieblingssongs (Option an); kein Vorab-Mitschneiden, wegen der Spotify-Regeln.
 - Morgenroutine: das Skript bleibt unverändert; `morgenroutine_bereit` wird erst nach bestandener Handprobe eingeschaltet.
 
+## 11.12.2026 – 2.0.1 und Morgenroutine
+- Durchsagen merken sich die gewählten Lautsprecher, wählen abgewählte beim Start und nach 3 s neu und stellen die Auswahl am Ende wieder her (nie zusätzliche Lautsprecher). Grund: OwnTone wählt ein Gerät ab, wenn AirPlay-Pairing scheitert; die Durchsage lief dann still auf einem Lautsprecher.
+- Probelauf der Morgenroutine mit zurückgesetzter Tagessperre (`morgenroutine_letzter_start` auf gestern). Das Skript selbst blieb unverändert.
+- `morgenroutine_bereit` bleibt an. Wer das Skript startet, ist offen und wird mit Fab geklärt, bevor etwas automatisiert wird.
+
